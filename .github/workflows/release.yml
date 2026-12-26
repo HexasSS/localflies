@@ -1,0 +1,42 @@
+# Publishes the apps from a finished build, so people download exactly what was
+# tested. Start it from the Actions tab with the number in the build's address.
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 0.1.0
+        required: true
+      build:
+        description: Run number from the build's address
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ inputs.build }}
+    steps:
+      - name: Get the apps from the build
+        run: |
+          gh run view "$BUILD" --json conclusion,workflowName,headBranch,headSha > run.json
+          jq -e '.conclusion == "success" and .workflowName == "Build" and .headBranch == "main"' run.json
+          gh run download "$BUILD" --name localfiles-android --dir android
+          gh run download "$BUILD" --name localfiles-windows --dir localfiles
+          mv android/app-release.apk "localfiles-$VERSION.apk"
+          zip -qr "localfiles-$VERSION-windows.zip" localfiles
+      - name: Publish
+        run: |
+          gh release create "v$VERSION" \
+            "localfiles-$VERSION.apk" "localfiles-$VERSION-windows.zip" \
+            --target "$(jq -r .headSha run.json)" \
+            --title "localfiles $VERSION" \
+            --notes "Phone: tap the .apk file. PC: download the -windows.zip file, extract it, and run localfiles.exe."

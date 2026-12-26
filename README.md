@@ -36,8 +36,8 @@ flutter build apk        # the phone app (needs the Android SDK)
 flutter build windows    # the PC app (only on Windows)
 ```
 
-GitHub also builds both apps on every push. Open the **Actions** tab, choose a
-run, and download them under **Artifacts**.
+GitHub also builds both apps on every push. To publish them, run the **Release**
+workflow in the **Actions** tab. Downloads are on the **Releases** page.
 
 To try the PC app without a phone, share a folder on the same computer:
 
