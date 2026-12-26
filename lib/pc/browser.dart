@@ -119,6 +119,11 @@ class _BrowserPageState extends State<BrowserPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    // Here, messages appear above the bar instead of covering its buttons.
+    bottomNavigationBar: ListenableBuilder(
+      listenable: Listenable.merge([state, _selection]),
+      builder: (_, _) => _bottomBar(),
+    ),
     body: Row(
       children: [
         NavigationRail(
@@ -153,26 +158,16 @@ class _BrowserPageState extends State<BrowserPage> {
         ),
         const VerticalDivider(width: 1),
         Expanded(
-          child: Column(
+          child: IndexedStack(
+            index: _tab,
             children: [
-              Expanded(
-                child: IndexedStack(
-                  index: _tab,
-                  children: [
-                    PhotosView(state: state, selection: _selection),
-                    FilesView(state: state, selection: _selection),
-                    // Built when opened, so that it is never out of date.
-                    if (_tab == 2)
-                      TrashView(state: state)
-                    else
-                      const SizedBox.shrink(),
-                  ],
-                ),
-              ),
-              ListenableBuilder(
-                listenable: Listenable.merge([state, _selection]),
-                builder: (_, _) => _bottomBar(),
-              ),
+              PhotosView(state: state, selection: _selection),
+              FilesView(state: state, selection: _selection),
+              // Built when opened, so that it is never out of date.
+              if (_tab == 2)
+                TrashView(state: state)
+              else
+                const SizedBox.shrink(),
             ],
           ),
         ),
