@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core/store.dart';
 import 'pc/pc_app.dart';
 import 'pc/pc_state.dart';
+import 'pc/video_view.dart';
 import 'phone/phone_app.dart';
 import 'phone/phone_state.dart';
 
@@ -18,6 +20,8 @@ Future<void> main() async {
     await state.load();
     home = PhoneHome(state: state);
   } else {
+    // Early, so that it is usually done before the first video.
+    unawaited(loadVideoLibrary());
     final state = PcState(JsonStore(folder, 'pc.json'));
     await state.load();
     home = PcHome(state: state);

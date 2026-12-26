@@ -43,6 +43,10 @@ dependencies:
   collection: ^1.19.1
   super_drag_and_drop: ^0.9.1
   super_clipboard: ^0.9.1
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_windows_video: ^1.0.11
+  media_kit_libs_linux: ^1.2.1
 
 dev_dependencies:
   flutter_test:

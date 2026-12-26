@@ -14,6 +14,7 @@ import 'package:localfiles/core/pairing.dart';
 import 'package:localfiles/core/pc_client.dart';
 import 'package:localfiles/core/phone_server.dart';
 import 'package:localfiles/core/shared_tree.dart';
+import 'package:localfiles/core/video_relay.dart';
 import 'package:path/path.dart' as p;
 
 import 'support.dart';
@@ -516,6 +517,125 @@ void main() {
     expect(safeWindowsName('name. '), 'name');
     expect(safeWindowsName('con.txt'), '_con.txt');
     expect(safeWindowsName('CONTACT.txt'), 'CONTACT.txt');
+  });
+
+  group('video relay', () {
+    final content = Uint8List.fromList(List.generate(300000, (i) => i % 251));
+    const path = 'Internal storage/clip.mp4';
+    late PcClient client;
+    late VideoRelay relay;
+    late HttpClient player;
+
+    Future<void> startRelay([PcClient? through]) async {
+      relay = await VideoRelay.start(
+        (offset, etag) =>
+            (through ?? client).openFile(path, offset: offset, etag: etag),
+      );
+    }
+
+    Future<(HttpClientResponse, List<int>)> ask({
+      String? range,
+      Uri? url,
+    }) async {
+      final request = await player.getUrl(url ?? relay.url);
+      if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
+      final response = await request.close();
+      final body = <int>[];
+      await response.forEach(body.addAll);
+      return (response, body);
+    }
+
+    setUp(() async {
+      await File(p.join(shared.path, 'clip.mp4')).writeAsBytes(content);
+      client = PcClient(await pair(server));
+      player = HttpClient()..findProxy = ((_) => 'DIRECT');
+      await startRelay();
+    });
+
+    tearDown(() async {
+      player.close(force: true);
+      await relay.close();
+      client.close();
+    });
+
+    test('gives the whole file or just the part asked for', () async {
+      var (response, body) = await ask();
+      expect(response.statusCode, 200);
+      expect(body, content);
+
+      (response, body) = await ask(range: 'bytes=1000-1999');
+      expect(response.statusCode, 206);
+      expect(
+        response.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 1000-1999/300000',
+      );
+      expect(body, content.sublist(1000, 2000));
+
+      (response, body) = await ask(range: 'bytes=250000-');
+      expect(body, content.sublist(250000));
+      (response, body) = await ask(range: 'bytes=-500');
+      expect(body, content.sublist(299500));
+      (response, body) = await ask(range: 'bytes=300000-');
+      expect(response.statusCode, 416);
+    });
+
+    test('only answers on this computer, at the secret address', () async {
+      expect(relay.url.host, '127.0.0.1');
+      for (final wrong in ['/', '/guess', '${relay.url.path}x']) {
+        final (response, body) = await ask(url: relay.url.replace(path: wrong));
+        expect(response.statusCode, 404);
+        expect(body, isEmpty);
+      }
+    });
+
+    test('stops when the phone removes the computer', () async {
+      server.removePc(server.paired.single);
+      await expectLater(ask(), throwsA(isA<HttpException>()));
+      await expectLater(startRelay(), refusedWith(401));
+    });
+
+    test('does not mix two versions of a file', () async {
+      await File(p.join(shared.path, 'clip.mp4')).writeAsString('new');
+      await expectLater(
+        ask(range: 'bytes=100-'),
+        throwsA(isA<HttpException>()),
+      );
+    });
+
+    test('continues after the connection to the phone drops', () async {
+      final proxy = await FlakyProxy.start(server.port, 2, 100000);
+      final flaky = PcClient(client.phone.at('127.0.0.1', proxy.port));
+      await relay.close();
+      await startRelay(flaky);
+      final (_, body) = await ask();
+      expect(body, content);
+      expect(proxy.connections, greaterThan(2));
+      flaky.close();
+      await proxy.stop();
+    });
+
+    test('stops asking the phone when the player leaves', () async {
+      final big = await File(p.join(shared.path, 'clip.mp4'))
+          .open(mode: FileMode.write);
+      await big.truncate(200 << 20);
+      await big.close();
+      final proxy = await FlakyProxy.start(server.port, 0, 0);
+      final counted = PcClient(client.phone.at('127.0.0.1', proxy.port));
+      await relay.close();
+      await startRelay(counted);
+
+      final request = await player.getUrl(relay.url);
+      final response = await request.close();
+      await response.first;
+      (await response.detachSocket()).destroy();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final read = proxy.fromTarget;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(proxy.fromTarget, read);
+      expect(read, lessThan(150 << 20));
+      counted.close();
+      await proxy.stop();
+    });
   });
 
   test('a PC finds the phone on the network', () async {

@@ -5,7 +5,7 @@ organize them there, with no cable or cloud.
 
 | Area | In the first version | Later |
 | --- | --- | --- |
-| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview | Video streaming, search by name, type, size and date |
+| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied | Search by name, type, size and date |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
 | Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
@@ -21,8 +21,7 @@ organize them there, with no cable or cloud.
    APK and a Windows installer.
 
 After these, as separate work: copy to the PC and then remove from the phone once
-the copy is proven identical, automatic photo backup, playing videos without
-copying them, and search by name, type, size and date. Drag and drop between the
+the copy is proven identical, automatic photo backup, and search by name, type, size and date. Drag and drop between the
 phone and Windows folders is part of step 2.
 
 ## Roles
@@ -82,6 +81,15 @@ address. Answers to that question are not trusted.
    it takes space until it is emptied. Folders that Android keeps closed are
    marked, never shown as empty. Folders newer than the scan have no size yet,
    and say so.
+
+## Playing videos
+
+1. A video plays straight from the phone. Nothing is saved on the PC, and jumping
+   ahead fetches only from that point on.
+2. The video player cannot check the phone's certificate, so it reads from a relay
+   inside the PC app. The relay listens on this computer only, answers only at an
+   address holding a random secret, serves only the open video, and stops when
+   the video is closed. It asks the phone as every other request does.
 
 ## Android limits
 
