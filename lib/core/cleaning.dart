@@ -91,12 +91,13 @@ bool isWhatsAppMedia(String path) => _whatsappMedia.hasMatch(
 /// Files that are never suggested, however large they are.
 ///
 /// Chats and their backups live next to WhatsApp's media, and may be copied
-/// elsewhere. Losing those cannot be made good. Hidden files are for apps:
+/// elsewhere. Losing those cannot be made good. Hidden files and folders are for apps:
 /// without its ".nomedia" file, a folder that is meant to stay private shows up
 /// in the gallery.
 bool isOffLimits(RemoteEntry file) {
   final folders = foldersOf(file.path);
   return file.name.startsWith('.') ||
+      folders.any((folder) => folder.startsWith('.')) ||
       _chatBackup.hasMatch(file.name) ||
       (isWhatsApp(folders) && !_whatsappMedia.hasMatch(folders.join('/')));
 }

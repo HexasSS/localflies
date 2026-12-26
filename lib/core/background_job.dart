@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:isolate';
 
 import 'storage_scan.dart';
@@ -15,6 +16,10 @@ class BackgroundJob<P extends Object, R extends Object> {
   /// When the last complete run ended.
   DateTime? finished;
 
+  /// Completes when the run that goes on now ends, with whether it is complete.
+  Future<bool> get ended => _ended.future;
+  var _ended = Completer<bool>();
+
   Isolate? _isolate;
   ReceivePort? _port;
   int _run = 0;
@@ -23,6 +28,7 @@ class BackgroundJob<P extends Object, R extends Object> {
     if (state == ScanState.running) return;
     final run = ++_run;
     state = ScanState.running;
+    _ended = Completer();
     final port = _port = ReceivePort();
     port.listen((message) {
       if (run != _run) return;
@@ -32,7 +38,7 @@ class BackgroundJob<P extends Object, R extends Object> {
         case final R result:
           onResult(result);
           finished = DateTime.now();
-          _end(ScanState.done);
+          _end(ScanState.done, isComplete: true);
         default:
           // An uncaught error, or the end of an isolate that sent no result.
           _end(ScanState.failed);
@@ -61,12 +67,13 @@ class BackgroundJob<P extends Object, R extends Object> {
     _end(finished == null ? ScanState.none : ScanState.done);
   }
 
-  void _end(ScanState next) {
+  void _end(ScanState next, {bool isComplete = false}) {
     _run++;
     state = next;
     _isolate?.kill(priority: Isolate.immediate);
     _isolate = null;
     _port?.close();
     _port = null;
+    _ended.complete(isComplete);
   }
 }

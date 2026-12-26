@@ -398,6 +398,30 @@ void main() {
       client.close();
     });
 
+    test('two folders with one name are not merged', () async {
+      for (final from in ['one', 'two']) {
+        final file = File(p.join(shared.path, from, 'Bali', 'a.txt'));
+        await file.parent.create(recursive: true);
+        await file.writeAsString(from);
+      }
+      final items = [
+        for (final from in ['one', 'two'])
+          RemoteEntry(path: 'Internal storage/$from/Bali', isFolder: true),
+      ];
+      final client = PcClient(await pair(server));
+      await copier(client).copy(items, pc.path);
+      client.close();
+      expect(
+        await File(p.join(pc.path, 'Bali', 'a.txt')).readAsString(),
+        'one',
+      );
+      expect(
+        await File(p.join(pc.path, 'Bali (1)', 'a.txt')).readAsString(),
+        'two',
+      );
+      expect(pc.listSync(), hasLength(2));
+    });
+
     test('two files with one name never replace each other', () async {
       await Directory(p.join(shared.path, 'Pictures')).create();
       await File(p.join(shared.path, 'Pictures', 'A.jpg')).writeAsString('two');

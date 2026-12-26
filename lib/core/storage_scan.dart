@@ -216,11 +216,10 @@ class ScanResult {
   /// Files that another app changed or removed since the scan.
   final _outdated = <String>{};
 
-  /// Leaves [file] out from now on, as long as it is not put back.
+  /// Leaves [file] out of [clean] from now on, as long as it is not put back.
   void drop(RemoteEntry file) => _outdated.add(file.path);
 
   bool _isThere(RemoteEntry file) {
-    if (_outdated.contains(file.path)) return false;
     if (_changes.isEmpty) return true;
     // The last change counts, of the file or of a folder it is in. A file can
     // be put back into a folder that was deleted before.
@@ -239,7 +238,10 @@ class ScanResult {
   Iterable<RemoteEntry> clean(CleanGroup group, CleanFilter filter) {
     final now = DateTime.now();
     return (_clean[group] ?? const <RemoteEntry>[]).where(
-      (file) => filter.matches(group, file, now) && _isThere(file),
+      (file) =>
+          filter.matches(group, file, now) &&
+          !_outdated.contains(file.path) &&
+          _isThere(file),
     );
   }
 
@@ -292,6 +294,7 @@ class StorageScanner {
 
   ScanState get state => _job.state;
   DateTime? get finished => _job.finished;
+  Future<bool> get ended => _job.ended;
 
   /// Starts a scan, unless one is running.
   Future<void> start() async {

@@ -231,6 +231,12 @@ Future<String?> renameSelected(
   }
 }
 
+/// To end a question about deleting [items]. Empty without WhatsApp media.
+String whatsAppWarning(List<RemoteEntry> items) =>
+    items.any((item) => isWhatsAppMedia(item.path))
+    ? '\n\nThis includes WhatsApp media, which may no longer open in your chats.'
+    : '';
+
 /// The items that went to the trash.
 Future<List<String>> trashSelected(
   BuildContext context,
@@ -244,8 +250,7 @@ Future<List<String>> trashSelected(
     message:
         'What you delete goes to the trash on your phone, where you can '
         'restore it. It keeps using space until you delete it from the trash.'
-        '${items.any((item) => isWhatsAppMedia(item.path)) ? '\n\nThis includes '
-                  'WhatsApp media, which may no longer open in your chats.' : ''}',
+        '${whatsAppWarning(items)}',
     action: 'Move to trash',
   );
   if (!confirmed || !context.mounted) return const [];

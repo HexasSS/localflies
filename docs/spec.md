@@ -5,7 +5,7 @@ organize them there, with no cable or cloud.
 
 | Area | In the first version | Later |
 | --- | --- | --- |
-| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied | Search by name, type, size and date |
+| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied, search by name, type, size and date | |
 | Copy | Phone to PC and PC to phone, several files at once, and automatic photo backup | |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
 | Storage | Which folders, files and file types fill the phone, as a list and a map, files worth cleaning up, and duplicates | Size of each app, similar photos |
@@ -25,7 +25,8 @@ one opens, and after the last one the viewer closes.
 3. **Real-device testing.** Large folders, dropped Wi-Fi, locked phone, then an
    APK and a Windows installer.
 
-After these, as separate work: search by name, type, size and date. Drag and drop between the
+Automatic photo backup and search came after these, as separate work (see Photo
+backup and Search). Drag and drop between the
 phone and Windows folders is part of step 2.
 
 ## Roles
@@ -99,7 +100,7 @@ address. Answers to that question are not trusted.
 3. The PC says that the trash takes space until it is emptied, how much that
    is, and leads there.
 4. WhatsApp's chats and backups are never suggested, not even as large files or when a backup was copied elsewhere.
-   Neither are hidden files, such as those that keep a folder out of the gallery.
+   Neither are hidden files and files in hidden folders, which belong to apps.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
@@ -130,9 +131,26 @@ address. Answers to that question are not trusted.
 8. After another phone is paired, or the same one again, the backup waits until
    the person continues it.
 
+## Search
+
+1. The phone does the looking and sends only what matches. It reads the folders
+   as they are at that moment, so no storage scan is needed first.
+2. Words typed for the name can be in any order and any case. A type, a size and
+   a date of last change narrow the result, also without any words.
+3. Folders are found by their name only, so not once a type, size or date is
+   chosen. Hidden files, the app's trash and folders that Android keeps closed
+   are not searched. A newer search stops the one before it.
+4. The PC gets the first 1,000 matches in the chosen order and says how many
+   there are in all.
+5. Results can be opened, copied, moved, renamed, deleted and dragged out as in
+   the other lists, or shown in their folder in Files.
+   A folder and something inside it cannot both be selected, and two folders
+   with one name are copied into separate folders.
+
 ## Duplicates
 
 1. The PC asks for the search, because the phone has to read files completely.
+   Each search starts with a new scan, so that new files are included.
    Only files of 100 kB and more that share their size are compared, by the
    SHA-256 of their whole content. Files that are never suggested for cleaning up
    are left out here too.
@@ -141,7 +159,8 @@ address. Answers to that question are not trusted.
    and WhatsApp stay only if there is no other. The person can choose another.
 3. One of each always stays. The PC does not let the last one be selected, and
    the phone refuses to delete a file unless another file of its group is still
-   there, unchanged since the search.
+   there, unchanged since the search. It checks this right before each file, when
+   no other change can come in between.
 
 ## Copy, then delete
 
@@ -150,9 +169,12 @@ address. Answers to that question are not trusted.
    final name. If it differs, it is discarded and the file stays on the phone.
 2. A file that changed after the check stays, and so do skipped files.
 3. Nothing is deleted when the copy is cancelled or the connection is lost.
-   Doing it again recognizes files that are already on the PC.
+   Doing it again recognizes files that are already on the PC. Cancelling also
+   ends a check that is running, on both sides.
 4. It works on files, not folders, because a folder may get new files while it is
    copied.
+5. Nothing else can be deleted or moved from the PC until the originals are in
+   the trash.
 
 ## Playing videos
 
