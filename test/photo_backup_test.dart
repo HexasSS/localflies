@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localfiles/core/connection_retry.dart';
+import 'package:localfiles/core/copier.dart';
 import 'package:localfiles/core/identity.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
@@ -52,7 +53,8 @@ void main() {
 
   PhotoBackup backup({
     PcClient? using,
-    DateTime? since,
+    BackupHistory? ignored,
+    Map<String, BackupFailure> earlierFailures = const {},
     int pageSize = 200,
     bool Function()? isPaused,
     void Function()? onProgress,
@@ -61,7 +63,8 @@ void main() {
     client: () => using ?? client,
     folder: pc.path,
     history: history,
-    since: since,
+    ignored: ignored,
+    earlierFailures: earlierFailures,
     pageSize: pageSize,
     isPaused: isPaused,
     onProgress: onProgress,
@@ -187,9 +190,16 @@ void main() {
   });
 
   test('can leave out what was there before', () async {
-    await photo('DCIM/Camera/old.jpg', 'old', DateTime(2025));
-    await photo('DCIM/Camera/new.jpg', 'new', DateTime(2027));
-    await backup(since: DateTime(2026)).run(full: true);
+    final old = await photo('DCIM/Camera/old.jpg', 'old');
+    final ignored = await photosOnPhone(
+      (offset, limit) =>
+          client.media(const MediaFilter(), offset: offset, limit: limit),
+    );
+    // Older than the rest, but it arrived later.
+    await photo('DCIM/Camera/new.jpg', 'new', DateTime(2020));
+    // Moving an old photo does not make it new.
+    await old.rename(p.join(shared.path, 'DCIM', 'moved.jpg'));
+    await backup(ignored: ignored).run(full: true);
     expect(await copies(), {'Camera/new.jpg': 'new'});
   });
 
@@ -246,7 +256,8 @@ void main() {
       },
     );
     await round.run(full: true);
-    expect(round.failed.single, startsWith('a.jpg: '));
+    expect(round.failed.keys.single, 'S/DCIM/Camera/a.jpg');
+    expect(round.failed.values.single.message, startsWith('a.jpg: '));
     expect(await copies(), {'Camera/b.jpg': 'two'});
   });
 
@@ -271,6 +282,55 @@ void main() {
     expect(await copies(), isEmpty);
     round.cancel();
     await done;
+  });
+
+  test('cancelling just before a file starts leaves it out', () async {
+    await photo('DCIM/Camera/a.jpg', 'one');
+    late final PhotoBackup round;
+    round = backup(
+      onProgress: () {
+        // Set right before the file is looked at.
+        if (round.current == 'a.jpg') round.cancel();
+      },
+    );
+    await expectLater(round.run(full: true), throwsA(isA<CopyCancelled>()));
+    expect(await copies(), isEmpty);
+  });
+
+  test('tries failed files again only when it should', () async {
+    await photo('DCIM/Camera/a.jpg', 'one');
+    final version = '3-${DateTime(2026, 1, 1, 12).millisecondsSinceEpoch}';
+    Future<int?> tried(bool full, {bool isTooLarge = false}) async {
+      history = BackupHistory();
+      final round = backup(
+        earlierFailures: {
+          'S/DCIM/Camera/a.jpg': BackupFailure(
+            version,
+            'No.',
+            isTooLarge: isTooLarge,
+          ),
+        },
+      );
+      await round.run(full: full);
+      expect(round.failed, hasLength(1 - round.filesTotal!));
+      return round.filesTotal;
+    }
+
+    expect(await tried(false), 0);
+    expect(await tried(true, isTooLarge: true), 0);
+    expect(await tried(true), 1);
+  });
+
+  test('removes only its own unfinished files', () async {
+    await photo('DCIM/Camera/a.jpg', 'one');
+    final album = await Directory(p.join(pc.path, 'Camera')).create();
+    final own = File(p.join(album.path, '.localfiles-backup-0123.part'));
+    final other = File(p.join(album.path, '.localfiles-0123.part'));
+    await own.writeAsString('x');
+    await other.writeAsString('x');
+    await backup().run(full: true);
+    expect(await own.exists(), isFalse);
+    expect(await other.exists(), isTrue);
   });
 
   group('settings', () {
@@ -346,6 +406,78 @@ void main() {
       expect(await copies(), {'Camera/a.jpg': 'one'});
     });
 
+    test('takes only new photos, and needs the phone for that', () async {
+      await photo('DCIM/Camera/old.jpg', 'old');
+      await state.usePhone(phone);
+      await state.backup.setUp(pc.path, onlyNew: true);
+      await settled();
+      expect(state.backup.count, 0);
+      await photo('DCIM/Camera/new.jpg', 'new', DateTime(2020));
+      await state.backup.runNow();
+      expect(await copies(), {'Camera/new.jpg': 'new'});
+      await state.backup.turnOff();
+
+      await server.stop();
+      await expectLater(
+        state.backup.setUp(temp.path, onlyNew: true),
+        throwsA(anything),
+      );
+      expect(state.backup.isOn, isFalse);
+      expect(state.backup.folder, pc.path);
+    });
+
+    test('waits for a yes when the same phone is paired again', () async {
+      await state.usePhone(phone);
+      await state.backup.setUp(pc.path, onlyNew: false);
+      await settled();
+      await photo('DCIM/Camera/a.jpg', 'one');
+      await state.backup.forgetPhone();
+      await state.usePhone(phone);
+      expect(state.backup.status, BackupStatus.otherPhone);
+      await state.backup.runNow();
+      expect(await copies(), isEmpty);
+      // Also after a restart.
+      state.backup.dispose();
+      state.client?.close();
+      state = PcState(JsonStore(temp.path, 'pc.json'));
+      await state.load();
+      expect(state.backup.status, BackupStatus.otherPhone);
+    });
+
+    test('is saved as off before the running round has ended', () async {
+      await photo('DCIM/Camera/a.jpg', 'one');
+      await state.usePhone(phone);
+      state.copier = _Busy();
+      await state.backup.setUp(pc.path, onlyNew: false);
+      while (state.backup.running?.filesTotal == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final done = state.backup.turnOff();
+      final file = File(p.join(temp.path, 'backup.json'));
+      while (!(await file.readAsString()).contains('"on":false')) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(state.backup.running, isNotNull);
+      state.copier = null;
+      await done;
+      expect(await copies(), isEmpty);
+    });
+
+    test('a failure is gone once the file was copied', () async {
+      await photo('DCIM/Camera/a.jpg', 'one');
+      await state.usePhone(phone);
+      await state.backup.setUp(pc.path, onlyNew: false);
+      await settled();
+      state.backup.failed = {
+        'S/DCIM/Camera/b.jpg': const BackupFailure('0-0', 'No.'),
+        'S/DCIM/Camera/c.jpg': const BackupFailure('0-0', 'No.'),
+      };
+      await photo('DCIM/Camera/b.jpg', 'two');
+      await state.backup.look();
+      expect(await copies(), hasLength(2));
+      expect(state.backup.failed.keys, ['S/DCIM/Camera/c.jpg']);
+    });
+
     test('says when the folder is gone, and goes on when it is back', () async {
       await photo('DCIM/Camera/a.jpg', 'one');
       await state.usePhone(phone);
@@ -362,4 +494,12 @@ void main() {
       expect(await copies(), {'Camera/a.jpg': 'one'});
     });
   });
+}
+
+/// A copy that the person started.
+class _Busy implements RunningCopy {
+  @override
+  final progress = CopyProgress();
+  @override
+  void cancel() {}
 }

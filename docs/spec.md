@@ -107,7 +107,8 @@ address. Answers to that question are not trusted.
 ## Photo backup
 
 1. The person chooses a folder on the PC, and either all photos and videos or
-   only new ones from that moment on. It can be turned off at any time.
+   only new ones. New is everything that was not on the phone at that moment,
+   whatever its date. It can be turned off at any time.
 2. The PC does the work: it looks for new photos every two minutes. That needs
    the PC app open, sharing on, and the same network. The Backup page says so,
    and says what it is waiting for. Usually it looks at the newest photos only,
@@ -123,6 +124,9 @@ address. Answers to that question are not trusted.
    copies that the person starts go first, between two files.
 7. If the backup folder is missing or its disk is full, the backup stops and says
    so. It does not create the folder again, because its drive may be unplugged.
+   A single file that fails does not stop the others, and is tried again within
+   half an hour. Unfinished files of the backup are removed once they are of no
+   more use.
 8. After another phone is paired, or the same one again, the backup waits until
    the person continues it.
 

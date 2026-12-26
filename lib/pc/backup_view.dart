@@ -26,7 +26,14 @@ class BackupView extends StatelessWidget {
       builder: (context) => _WhichPhotos(folder: folder),
     );
     if (onlyNew == null || !context.mounted) return;
-    await _try(context, () => backup.setUp(folder, onlyNew: onlyNew));
+    await _try(
+      context,
+      () => withProgress(
+        context,
+        onlyNew ? 'Noting what is on your phone' : 'Turning on',
+        () => backup.setUp(folder, onlyNew: onlyNew),
+      ),
+    );
   }
 
   Future<void> _switch(BuildContext context, bool on) async {
@@ -217,7 +224,7 @@ class _Status extends StatelessWidget {
                 onPressed: () => showFailures(
                   context,
                   'Some files were not copied',
-                  backup.failed,
+                  [for (final it in backup.failed.values) it.message],
                 ),
                 child: const Text('Show which'),
               ),

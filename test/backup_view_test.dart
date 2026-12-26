@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/photo_backup.dart';
 import 'package:localfiles/core/store.dart';
 import 'package:localfiles/pc/backup_state.dart';
 import 'package:localfiles/pc/backup_view.dart';
@@ -75,7 +76,7 @@ void main() {
   testWidgets('shows what failed', (tester) async {
     await open(tester, BackupStatus.upToDate);
     backup
-      ..failed = ['a.jpg: No.']
+      ..failed = {'S/a.jpg': const BackupFailure('1-1', 'a.jpg: No.')}
       ..notifyListeners();
     await tester.pump();
     expect(find.textContaining('1 file could not be copied'), findsOneWidget);

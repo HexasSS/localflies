@@ -54,10 +54,10 @@ class PcState extends ChangeNotifier {
 
   Future<void> forgetPhone() async {
     copier?.cancel();
-    backup.cancel();
     final old = client;
     client = null;
     notifyListeners();
+    await backup.forgetPhone();
     await _store.write({});
     try {
       await old?.unpair();

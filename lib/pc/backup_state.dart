@@ -52,14 +52,18 @@ class BackupState extends ChangeNotifier {
   /// Where the photos go. Null until the backup is set up.
   String? folder;
 
-  /// Set when only photos from this moment on are backed up.
+  /// When the backup of only new photos was set up. Null when it takes all.
   DateTime? since;
   DateTime? lastFinished;
   String? problem;
 
   /// What could not be copied in the last round.
-  List<String> failed = const [];
+  Map<String, BackupFailure> failed = const {};
   var _history = BackupHistory();
+
+  /// What was on the phone when a backup of only new photos was set up. Dates
+  /// cannot tell, because clocks differ and photos arrive with old dates.
+  var _ignored = BackupHistory();
 
   /// The round that is copying now.
   PhotoBackup? get running => _running;
@@ -69,7 +73,7 @@ class BackupState extends ChangeNotifier {
 
   BackupStatus get status {
     if (!isOn) return BackupStatus.off;
-    if (_phoneId != _pc.client?.phone.fingerprint) {
+    if (_phoneId == null || _phoneId != _pc.client?.phone.fingerprint) {
       return BackupStatus.otherPhone;
     }
     if (_running?.isConnected ?? false) return BackupStatus.running;
@@ -87,6 +91,7 @@ class BackupState extends ChangeNotifier {
     since = _date(saved['since']);
     lastFinished = _date(saved['finished']);
     _history = BackupHistory((saved['files'] as Map).cast<String, String>());
+    _ignored = BackupHistory((saved['ignored'] as Map).cast<String, String>());
     _schedule();
   }
 
@@ -102,14 +107,29 @@ class BackupState extends ChangeNotifier {
       'since': since?.millisecondsSinceEpoch,
       'finished': lastFinished?.millisecondsSinceEpoch,
       'files': _history.versions,
+      'ignored': _ignored.versions,
     });
   }
 
   /// Turns the backup on with these choices. Another folder starts an empty
-  /// backup there. The old one stays as it is.
+  /// backup there. The old one stays as it is. With [onlyNew] the phone must be
+  /// reachable, and nothing changes when it is not.
   Future<void> setUp(String folder, {required bool onlyNew}) async {
+    final ignored = onlyNew
+        ? await photosOnPhone(
+            (offset, limit) => _pc.ask(
+              (client) => client.media(
+                const MediaFilter(),
+                offset: offset,
+                limit: limit,
+              ),
+            ),
+          )
+        : BackupHistory();
     await _stop();
+    _ignored = ignored;
     if (folder != this.folder) {
+      if (this.folder case final old?) await PhotoBackup.removeUnfinished(old);
       _history = BackupHistory();
       lastFinished = null;
     }
@@ -124,6 +144,7 @@ class BackupState extends ChangeNotifier {
     isOn = true;
     _phoneId = _pc.client?.phone.fingerprint;
     _nextFull = DateTime(0);
+    failed = const {};
     await _save();
     _schedule();
   }
@@ -131,17 +152,27 @@ class BackupState extends ChangeNotifier {
   Future<void> turnOff() async {
     isOn = false;
     problem = null;
-    failed = const [];
-    await _stop();
+    failed = const {};
+    final stopped = _stop();
+    // First, because the app may be closed before the round has ended.
     await _save();
+    await stopped;
+    if (folder case final folder? when !isOn) {
+      await PhotoBackup.removeUnfinished(folder);
+    }
   }
 
-  /// Stops the current round. A later one continues.
-  void cancel() => _running?.cancel();
+  /// Waits for the person's yes, also when the same phone is paired again.
+  Future<void> forgetPhone() async {
+    _running?.cancel();
+    _phoneId = null;
+    notifyListeners();
+    if (folder != null) await _save();
+  }
 
   Future<void> _stop() async {
     _timer?.cancel();
-    cancel();
+    _running?.cancel();
     notifyListeners();
     await _round;
   }
@@ -150,20 +181,22 @@ class BackupState extends ChangeNotifier {
     _timer?.cancel();
     if (!isOn) return;
     _timer = Timer.periodic(interval, (_) {
-      if (DateTime.now().isAfter(_notBefore)) unawaited(_start());
+      if (DateTime.now().isAfter(_notBefore)) unawaited(look());
     });
-    unawaited(_start());
+    unawaited(look());
   }
 
-  /// Looks at all photos now.
+  /// Looks at all photos now, also those that failed before.
   Future<void> runNow() async {
     // A round that is only saving its result would not look again.
     if (_running == null) await _round;
     _nextFull = DateTime(0);
-    await _start();
+    failed = const {};
+    await look();
   }
 
-  Future<void> _start() => _round ??= _run().whenComplete(() => _round = null);
+  /// Looks for new photos, unless that is already going on.
+  Future<void> look() => _round ??= _run().whenComplete(() => _round = null);
 
   Future<void> _run() async {
     final folder = this.folder;
@@ -183,7 +216,8 @@ class BackupState extends ChangeNotifier {
       reconnect: _pc.relocate,
       folder: folder,
       history: _history,
-      since: since,
+      ignored: _ignored,
+      earlierFailures: failed,
       // What the person copies by hand goes first.
       isPaused: () => _pc.copier != null,
       onProgress: _onProgress,
@@ -194,11 +228,15 @@ class BackupState extends ChangeNotifier {
       await backup.run(full: full);
       _isWaiting = false;
       problem = null;
-      // A quick look does not try the older ones again.
-      if (full || backup.failed.isNotEmpty) failed = backup.failed;
       lastFinished = DateTime.now();
       if (full) {
-        _nextFull = started.add(failed.isEmpty ? fullInterval : retryInterval);
+        failed = const {};
+        _nextFull = started.add(fullInterval);
+      }
+      final retry = started.add(retryInterval);
+      if ((failed.isNotEmpty || backup.failed.isNotEmpty) &&
+          retry.isBefore(_nextFull)) {
+        _nextFull = retry;
       }
     } on CopyCancelled {
       _nextFull = DateTime(0);
@@ -212,6 +250,13 @@ class BackupState extends ChangeNotifier {
       problem = explain(error);
     } finally {
       _running = null;
+      if (isOn) {
+        failed = {
+          for (final MapEntry(key: path, :value) in failed.entries)
+            if (!backup.done.contains(path)) path: value,
+          ...backup.failed,
+        };
+      }
     }
     try {
       await _save();
@@ -234,7 +279,7 @@ class BackupState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
-    cancel();
+    _running?.cancel();
     super.dispose();
   }
 }

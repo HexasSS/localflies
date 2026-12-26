@@ -70,6 +70,7 @@ class Copier implements RunningCopy {
     required PcClient? Function() client,
     required this.onClash,
     this.refuseChanged = false,
+    this.partPrefix = '.localfiles-',
     this.verify = false,
     Future<void> Function()? reconnect,
     this.onProgress,
@@ -90,6 +91,12 @@ class Copier implements RunningCopy {
   /// Fails for a file that changed since it was listed, instead of copying the
   /// new version.
   final bool refuseChanged;
+
+  /// How the names of unfinished files start.
+  final String partPrefix;
+
+  /// The unfinished file that was written last.
+  File? lastPart;
 
   /// Compares each copy with the file on the phone before it gets its name.
   final bool verify;
@@ -240,7 +247,7 @@ class Copier implements RunningCopy {
     // continue after a restart but never mixes two versions of a file.
     final expected =
         '"${entry.size}-${entry.modified?.millisecondsSinceEpoch}"';
-    final part = _partFile(target, entry.path, expected);
+    final part = lastPart = _partFile(target, entry.path, expected);
     var offset = await part.exists() ? await part.length() : 0;
     if (offset == entry.size && offset > 0) return part;
     if (offset > entry.size) offset = 0;
@@ -290,7 +297,7 @@ class Copier implements RunningCopy {
   File _partFile(String target, String remotePath, String version) {
     final id = sha256Hex(utf8.encode('$phoneId|$remotePath|$version'))
         .substring(0, 16);
-    return File(p.join(p.dirname(target), '.localfiles-$id.part'));
+    return File(p.join(p.dirname(target), '$partPrefix$id.part'));
   }
 
   static Future<bool> _exists(String path) async =>
