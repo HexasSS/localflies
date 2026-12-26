@@ -423,6 +423,68 @@ void main() {
       expect(pc.listSync(), hasLength(2));
     });
 
+    test('many files with one name all arrive, across drops', () async {
+      for (var i = 0; i < 12; i++) {
+        final file = File(p.join(shared.path, 'many', '$i', 'x.bin'));
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(Uint8List(200000 + i)..[0] = i);
+      }
+      final phone = await pair(server);
+      final proxy = await FlakyProxy.start(server.port, 8, 300000);
+      final client = PcClient(phone.at('127.0.0.1', proxy.port));
+      final items = [
+        for (var i = 0; i < 12; i++)
+          RemoteEntry(
+            path: 'Internal storage/many/$i/x.bin',
+            isFolder: false,
+            size: 200000 + i,
+          ),
+      ];
+      final copying = copier(client);
+      final result = await copying.copy(items, pc.path);
+      expect((result.filesDone, result.failed.length), (12, 0));
+      expect(result.bytesDone, result.bytesTotal);
+      final arrived = <int>{};
+      for (final file in pc.listSync().cast<File>()) {
+        final bytes = await file.readAsBytes();
+        expect(bytes, hasLength(200000 + bytes[0]));
+        arrived.add(bytes[0]);
+      }
+      expect(arrived, hasLength(12));
+      expect(pc.listSync(), hasLength(12));
+      client.close();
+      await proxy.stop();
+    });
+
+    test('asks one question at a time', () async {
+      for (final name in ['1.txt', '2.txt', '3.txt', '4.txt']) {
+        await File(p.join(shared.path, 'DCIM', name)).writeAsString('new');
+        await File(p.join(pc.path, name)).writeAsString('old');
+      }
+      final client = PcClient(await pair(server));
+      final items = (await client.list('Internal storage/DCIM'))
+          .where((entry) => !entry.isFolder)
+          .toList();
+      var open = 0;
+      final asked = <String>[];
+      final result = await Copier(
+        phoneId: client.phone.fingerprint,
+        client: () => client,
+        onClash: (path) async {
+          expect(++open, 1);
+          asked.add(p.basename(path));
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          open--;
+          return path.endsWith('1.txt') ? Clash.replace : Clash.skip;
+        },
+      ).copy(items, pc.path);
+      expect(asked, [for (final item in items) item.name]);
+      expect(result.skipped, 3);
+      expect(await File(p.join(pc.path, '1.txt')).readAsString(), 'new');
+      expect(await File(p.join(pc.path, '2.txt')).readAsString(), 'old');
+      client.close();
+    });
+
     test('cancelling stops in the middle and leaves nothing', () async {
       final client = PcClient(await pair(server));
       await bigFile.writeAsBytes(Uint8List(60000000));

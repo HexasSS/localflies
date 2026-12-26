@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -112,9 +113,22 @@ class Copier implements RunningCopy {
   @override
   final progress = CopyProgress();
 
-  /// Files this copy wrote, in lower case because Windows ignores case. They
-  /// are never replaced by a later item of the same copy.
-  final _written = <String>{};
+  /// Two files at once keep the connection busy while one of them is opened,
+  /// saved or checked. More brought nothing.
+  static const _filesAtOnce = 2;
+
+  /// The files that are being copied, the one that began first in front.
+  final _running = <_Running>[];
+
+  /// The size of all files that are finished, skipped or failed.
+  int _bytesFinished = 0;
+
+  /// No other file is started after a problem that would hit all of them.
+  bool _isStopped = false;
+
+  /// Names this copy wrote or is about to, in lower case because Windows ignores
+  /// case. They are never replaced by a later item of the same copy.
+  final _taken = <String>{};
 
   @override
   void cancel() => _connection.cancel();
@@ -141,20 +155,49 @@ class Copier implements RunningCopy {
       ..filesTotal = jobs.length
       ..bytesTotal = jobs.fold(0, (sum, job) => sum + job.$1.size);
     _report();
-    for (final (entry, target) in jobs) {
-      _connection.checkCancelled();
-      progress.current = entry.name;
-      final before = progress.bytesDone;
-      await progress.recordFailure(entry.name, () async {
-        await _copyFile(entry, target);
-        progress.filesDone++;
-      });
-      progress.bytesDone = before + entry.size;
-      _report();
-    }
+    final waiting = Queue.of(jobs);
+    // Waits for all of them, also after an error, so that nothing is written
+    // any more when this ends.
+    await Future.wait([
+      for (var i = 0; i < _filesAtOnce; i++) _copyWaiting(waiting),
+    ]);
     // Too late for a plain copy, but not for what follows a checked one.
     if (verify) _connection.checkCancelled();
     return progress;
+  }
+
+  Future<void> _copyWaiting(Queue<(RemoteEntry, String)> waiting) async {
+    try {
+      while (waiting.isNotEmpty) {
+        _connection.checkCancelled();
+        final (entry, target) = waiting.removeFirst();
+        // The same file twice would share its unfinished file.
+        final same = _running
+            .where((other) => other.entry.path == entry.path)
+            .firstOrNull;
+        if (same != null) await same.ended.future;
+        // Another file may have found meanwhile that the phone is gone.
+        if (_isStopped) return;
+        final file = _Running(entry);
+        _running.add(file);
+        _report();
+        try {
+          await progress.recordFailure(entry.name, () async {
+            await _copyFile(file, target);
+            progress.filesDone++;
+          });
+        } finally {
+          _running.remove(file);
+          file.ended.complete();
+        }
+        _bytesFinished += entry.size;
+        _report();
+      }
+    } catch (_) {
+      _isStopped = true;
+      waiting.clear();
+      rethrow;
+    }
   }
 
   Future<void> _collect(
@@ -179,31 +222,20 @@ class Copier implements RunningCopy {
     });
   }
 
-  Future<void> _copyFile(RemoteEntry entry, String wanted) async {
-    var target = wanted;
-    var replace = false;
-    if (verify && await _isAlreadyHere(entry, target)) return;
-    if (_written.contains(target.toLowerCase())) {
-      target = await _freeName(target);
-    } else if (await _exists(target)) {
-      switch (await onClash(target)) {
-        case Clash.skip || Clash.ask:
-          progress.skipped++;
-          return;
-        case Clash.keepBoth:
-          target = await _freeName(target);
-        case Clash.replace:
-          replace = true;
-      }
-    }
-    final start = progress.bytesDone;
+  Future<void> _copyFile(_Running file, String wanted) async {
+    final entry = file.entry;
+    final place = await _alone(() => _choosePlace(file, wanted));
+    if (place == null) return;
+    var (target, :replace) = place;
     final part = await _connection.run(
-      (client) => _fetch(client, entry, target, start),
+      (client) => _fetch(client, file, target),
     );
-    final version = verify ? await _check(entry, part) : null;
-    if (!replace && await _exists(target)) target = await _freeName(target);
-    await part.rename(target);
-    _written.add(target.toLowerCase());
+    final version = verify ? await _check(file, part) : null;
+    await _alone(() async {
+      if (!replace && await _exists(target)) target = await _freeName(target);
+      await part.rename(target);
+      _taken.add(target.toLowerCase());
+    });
     if (version != null) verified[entry.path] = version;
     if (entry.modified case final modified?) {
       try {
@@ -214,25 +246,63 @@ class Copier implements RunningCopy {
     }
   }
 
+  /// Where to put a file, and whether it replaces what is there. Null when
+  /// there is nothing to copy.
+  Future<(String, {bool replace})?> _choosePlace(
+    _Running file,
+    String wanted,
+  ) async {
+    _connection.checkCancelled();
+    if (verify && await _isAlreadyHere(file, wanted)) return null;
+    var target = wanted;
+    var replace = false;
+    if (_taken.contains(target.toLowerCase())) {
+      target = await _freeName(target);
+    } else if (await _exists(target)) {
+      switch (await onClash(target)) {
+        case Clash.skip || Clash.ask:
+          progress.skipped++;
+          return null;
+        case Clash.keepBoth:
+          target = await _freeName(target);
+        case Clash.replace:
+          replace = true;
+      }
+    }
+    _taken.add(target.toLowerCase());
+    return (target, replace: replace);
+  }
+
+  Future<void> _lastAlone = Future.value();
+
+  /// Runs [work] after all earlier work given to this, so that two files never
+  /// choose the same name and the person gets one question at a time.
+  Future<T> _alone<T>(Future<T> Function() work) {
+    final result = _lastAlone.then((_) => work());
+    _lastAlone = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   /// Whether an earlier copy already put this file at [target], or next to it
   /// under a numbered name.
-  Future<bool> _isAlreadyHere(RemoteEntry entry, String target) async {
+  Future<bool> _isAlreadyHere(_Running running, String target) async {
+    final entry = running.entry;
     ({String sha256, String version})? there;
     await for (final path in _numbered(target)) {
+      if (_taken.contains(path.toLowerCase())) continue;
       if (!await _exists(path)) return false;
       final file = File(path);
-      if (_written.contains(path.toLowerCase()) ||
-          await FileSystemEntity.type(path) != FileSystemEntityType.file ||
+      if (await FileSystemEntity.type(path) != FileSystemEntityType.file ||
           await file.length() != entry.size) {
         continue;
       }
-      final isSame = await _checking(() async {
+      final isSame = await _checking(running, () async {
         there ??= await _hashOnPhone(entry);
         final stop = _connection.whenCancelled;
         return await hashFile(path, stop: stop) == there!.sha256;
       });
       if (!isSame) continue;
-      _written.add(path.toLowerCase());
+      _taken.add(path.toLowerCase());
       verified[entry.path] = there!.version;
       return true;
     }
@@ -242,12 +312,12 @@ class Copier implements RunningCopy {
   /// The version of the phone's file that [part] is identical to. Throws when
   /// it is not. Then only a lost connection leaves [part] behind, to continue
   /// with.
-  Future<String> _check(RemoteEntry entry, File part) => _checking(() async {
+  Future<String> _check(_Running file, File part) => _checking(file, () async {
     final stop = Completer<void>();
     // Both sides read at the same time.
     final here = hashFile(part.path, stop: stop.future)..ignore();
     try {
-      final there = await _hashOnPhone(entry);
+      final there = await _hashOnPhone(file.entry);
       final isSame = await Future.any([
         here.then((hash) => hash == there.sha256),
         _connection.whenCancelled.then<bool>((_) => throw CopyCancelled()),
@@ -272,24 +342,20 @@ class Copier implements RunningCopy {
         (client) => client.hash(entry.path, stop: _connection.whenCancelled),
       );
 
-  Future<T> _checking<T>(Future<T> Function() work) async {
-    progress.isChecking = true;
+  Future<T> _checking<T>(_Running file, Future<T> Function() work) async {
+    file.isChecking = true;
     _report();
     try {
       final result = await work();
       _connection.checkCancelled();
       return result;
     } finally {
-      progress.isChecking = false;
+      file.isChecking = false;
     }
   }
 
-  Future<File> _fetch(
-    PcClient client,
-    RemoteEntry entry,
-    String target,
-    int start,
-  ) async {
+  Future<File> _fetch(PcClient client, _Running file, String target) async {
+    final entry = file.entry;
     // The part file's name carries the version it belongs to, so a copy can
     // continue after a restart but never mixes two versions of a file.
     final expected =
@@ -309,7 +375,7 @@ class Copier implements RunningCopy {
         stop: _connection.whenCancelled,
         onMoved: (bytes, position) {
           _connection.bytesMoved += bytes;
-          progress.bytesDone = start + position;
+          file.position = position;
           _report();
         },
       );
@@ -339,9 +405,12 @@ class Copier implements RunningCopy {
   static Future<bool> _exists(String path) async =>
       await FileSystemEntity.type(path) != FileSystemEntityType.notFound;
 
-  static Future<String> _freeName(String path) async {
+  Future<String> _freeName(String path) async {
     await for (final candidate in _numbered(path).skip(1)) {
-      if (!await _exists(candidate)) return candidate;
+      if (!_taken.contains(candidate.toLowerCase()) &&
+          !await _exists(candidate)) {
+        return candidate;
+      }
     }
     throw StateError('Names never run out');
   }
@@ -356,7 +425,30 @@ class Copier implements RunningCopy {
     }
   }
 
-  void _report() => onProgress?.call(progress);
+  void _report() {
+    final first = _running.firstOrNull;
+    if (first != null) progress.current = first.entry.name;
+    progress.isChecking = first?.isChecking ?? false;
+    progress.bytesDone = _running.fold(
+      _bytesFinished,
+      (sum, file) => sum + file.position,
+    );
+    onProgress?.call(progress);
+  }
+}
+
+/// A file that is being copied.
+class _Running {
+  _Running(this.entry);
+
+  final RemoteEntry entry;
+  final ended = Completer<void>();
+
+  /// How much of it is here.
+  int position = 0;
+
+  /// It is complete and being compared.
+  bool isChecking = false;
 }
 
 /// Safe Windows names for files that go to one folder. A name that is already
