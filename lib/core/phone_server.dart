@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'cleaning.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -312,14 +313,68 @@ class PhoneServer {
         final name = query['kind'];
         final kind = FileKind.values.asNameMap()[name];
         if (name != null && kind == null) throw const FormatException();
-        return _reply(request, {'entries': _scanned().largest(kind)});
+        final files = await _unchanged(_scanned().largest(kind));
+        return _reply(request, {'entries': files});
+      case 'GET /v1/storage/clean':
+        final filter = CleanFilter.fromQuery(query);
+        final result = _scanned();
+        return _reply(request, {
+          for (final group in CleanGroup.values)
+            group.name: _total(result.clean(group, filter)),
+        });
+      case 'GET /v1/storage/clean/files':
+        final group = _choice(CleanGroup.values, query['group']);
+        final files = _scanned().clean(group, CleanFilter.fromQuery(query));
+        final shown = await _unchanged(files.take(CleanList.most).toList());
+        return _reply(request, CleanList(shown, _total(files)).toJson());
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
     }
     return _change(request, route, query, pc);
   }
 
+  static FolderTotal _total(Iterable<RemoteEntry> files) {
+    final total = FolderTotal();
+    for (final file in files) {
+      total
+        ..files += 1
+        ..bytes += file.size;
+    }
+    return total;
+  }
+
+  /// Leaves out scanned files that other apps have removed or changed since.
+  Future<List<RemoteEntry>> _unchanged(List<RemoteEntry> files) async {
+    final checked = await Future.wait([
+      for (final file in files)
+        () async {
+          try {
+            final stat = await FileStat.stat(await tree.resolve(file.path));
+            return stat.type == FileSystemEntityType.file &&
+                stat.size == file.size &&
+                stat.modified == file.modified;
+          } on FriendlyException {
+            return false;
+          }
+        }(),
+    ]);
+    return [
+      for (final (index, file) in files.indexed)
+        if (checked[index]) file,
+    ];
+  }
+
   void _index(List<String> paths) {
+    for (final path in paths) {
+      if (tree.toRemote(path) case final remote?) {
+        scanner.changed(
+          remote,
+          exists:
+              FileSystemEntity.typeSync(path, followLinks: false) !=
+              FileSystemEntityType.notFound,
+        );
+      }
+    }
     final Future<void> done = Future.sync(() => onFilesChanged?.call(paths))
         // The change itself happened, whatever the index says.
         .catchError((Object _) {});

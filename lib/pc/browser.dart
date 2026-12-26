@@ -7,9 +7,11 @@ import 'package:path/path.dart' as p;
 import '../core/connection_retry.dart';
 import '../core/models.dart';
 import 'actions.dart';
+import 'clean_view.dart';
 import 'dialogs.dart';
 import 'files_view.dart';
 import 'pc_state.dart';
+import 'phone_scan.dart';
 import 'photos_view.dart';
 import 'storage_view.dart';
 import 'trash_view.dart';
@@ -25,7 +27,10 @@ class BrowserPage extends StatefulWidget {
 }
 
 class _BrowserPageState extends State<BrowserPage> {
+  static const _trashTab = 4;
+
   final _selection = Selection();
+  late final _scan = PhoneScan(state);
   int _tab = 0;
 
   PcState get state => widget.state;
@@ -33,6 +38,7 @@ class _BrowserPageState extends State<BrowserPage> {
   @override
   void dispose() {
     _selection.dispose();
+    _scan.dispose();
     super.dispose();
   }
 
@@ -118,6 +124,11 @@ class _BrowserPageState extends State<BrowserPage> {
     if (forget ?? false) await state.forgetPhone();
   }
 
+  void _open(int tab) => setState(() {
+    _tab = tab;
+    _selection.clear();
+  });
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: Row(
@@ -125,10 +136,7 @@ class _BrowserPageState extends State<BrowserPage> {
         NavigationRail(
           selectedIndex: _tab,
           labelType: NavigationRailLabelType.all,
-          onDestinationSelected: (tab) => setState(() {
-            _tab = tab;
-            _selection.clear();
-          }),
+          onDestinationSelected: _open,
           destinations: const [
             NavigationRailDestination(
               icon: Icon(Icons.photo_library_outlined),
@@ -144,6 +152,11 @@ class _BrowserPageState extends State<BrowserPage> {
               icon: Icon(Icons.pie_chart_outline),
               selectedIcon: Icon(Icons.pie_chart),
               label: Text('Storage'),
+            ),
+            NavigationRailDestination(
+              icon: Icon(Icons.cleaning_services_outlined),
+              selectedIcon: Icon(Icons.cleaning_services),
+              label: Text('Clean'),
             ),
             NavigationRailDestination(
               icon: Icon(Icons.delete_outline),
@@ -167,9 +180,19 @@ class _BrowserPageState extends State<BrowserPage> {
                   children: [
                     PhotosView(state: state, selection: _selection),
                     FilesView(state: state, selection: _selection),
-                    StorageView(state: state, selection: _selection),
+                    StorageView(
+                      state: state,
+                      selection: _selection,
+                      scan: _scan,
+                    ),
+                    CleanView(
+                      state: state,
+                      selection: _selection,
+                      scan: _scan,
+                      onOpenTrash: () => _open(_trashTab),
+                    ),
                     // Built when opened, so that it is never out of date.
-                    if (_tab == 3)
+                    if (_tab == _trashTab)
                       TrashView(state: state)
                     else
                       const SizedBox.shrink(),
@@ -222,9 +245,14 @@ class _BrowserPageState extends State<BrowserPage> {
         TextButton(onPressed: copier.cancel, child: const Text('Cancel')),
       ];
     } else {
-      final count = _selection.items.length;
+      final items = _selection.items;
+      final count = items.length;
+      // The size of a folder is not known here.
+      final size = items.any((item) => item.isFolder)
+          ? ''
+          : ', ${formatSize(items.fold(0, (sum, item) => sum + item.size))}';
       children = [
-        Text('$count selected'),
+        Text('$count selected$size'),
         const SizedBox(width: 16),
         Expanded(
           child: Wrap(
@@ -281,6 +309,13 @@ class Selection extends ChangeNotifier {
 
   void toggle(RemoteEntry entry) {
     if (_items.remove(entry.path) == null) _items[entry.path] = entry;
+    notifyListeners();
+  }
+
+  void addAll(List<RemoteEntry> entries) {
+    for (final entry in entries) {
+      _items[entry.path] = entry;
+    }
     notifyListeners();
   }
 

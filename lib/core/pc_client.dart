@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 
+import 'cleaning.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -487,6 +488,30 @@ class PcClient {
         StorageEntry.fromJson(entry as Map<String, dynamic>),
     ];
   }
+
+  /// How much each group of files that may be cleaned up holds.
+  Future<Map<CleanGroup, FolderTotal>> cleanTotals(CleanFilter filter) async {
+    final json = await _client.json(
+      'GET',
+      '/v1/storage/clean',
+      query: filter.toQuery(),
+      headers: _auth,
+    );
+    return {
+      for (final group in CleanGroup.values)
+        group: FolderTotal.fromJson(json[group.name] as Map<String, dynamic>),
+    };
+  }
+
+  Future<CleanList> cleanFiles(CleanGroup group, CleanFilter filter) async =>
+      CleanList.fromJson(
+        await _client.json(
+          'GET',
+          '/v1/storage/clean/files',
+          query: {'group': group.name, ...filter.toQuery()},
+          headers: _auth,
+        ),
+      );
 
   Future<List<RemoteEntry>> largestFiles([FileKind? kind]) =>
       _entries('/v1/storage/largest', {if (kind != null) 'kind': kind.name});
