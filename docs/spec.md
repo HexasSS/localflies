@@ -99,7 +99,7 @@ address. Answers to that question are not trusted.
 3. The PC says that the trash takes space until it is emptied, how much that
    is, and leads there.
 4. WhatsApp's chats and backups are never suggested, not even as large files or when a backup was copied elsewhere.
-   Neither are hidden files, such as those that keep a folder out of the gallery.
+   Neither are hidden files and files in hidden folders, which belong to apps.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
@@ -107,6 +107,7 @@ address. Answers to that question are not trusted.
 ## Duplicates
 
 1. The PC asks for the search, because the phone has to read files completely.
+   Each search starts with a new scan, so that new files are included.
    Only files of 100 kB and more that share their size are compared, by the
    SHA-256 of their whole content. Files that are never suggested for cleaning up
    are left out here too.
@@ -115,7 +116,8 @@ address. Answers to that question are not trusted.
    and WhatsApp stay only if there is no other. The person can choose another.
 3. One of each always stays. The PC does not let the last one be selected, and
    the phone refuses to delete a file unless another file of its group is still
-   there, unchanged since the search.
+   there, unchanged since the search. It checks this right before each file, when
+   no other change can come in between.
 
 ## Copy, then delete
 
@@ -124,9 +126,12 @@ address. Answers to that question are not trusted.
    final name. If it differs, it is discarded and the file stays on the phone.
 2. A file that changed after the check stays, and so do skipped files.
 3. Nothing is deleted when the copy is cancelled or the connection is lost.
-   Doing it again recognizes files that are already on the PC.
+   Doing it again recognizes files that are already on the PC. Cancelling also
+   ends a check that is running, on both sides.
 4. It works on files, not folders, because a folder may get new files while it is
    copied.
+5. Nothing else can be deleted or moved from the PC until the originals are in
+   the trash.
 
 ## Playing videos
 

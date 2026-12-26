@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/connection_retry.dart';
 import '../core/models.dart';
+import 'actions.dart';
 import 'browser.dart';
 import 'dialogs.dart';
 import 'pc_state.dart';
@@ -24,7 +25,8 @@ Future<void> copyThenDelete(
     message:
         'Each copy is compared with the file on your phone. Only when they are '
         'identical does the file go to the trash on your phone, where it keeps '
-        'using space until you delete it from the trash.',
+        'using space until you delete it from the trash.'
+        '${whatsAppWarning(files)}',
     action: 'Choose a folder',
   );
   if (!confirmed) return;

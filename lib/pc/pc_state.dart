@@ -138,8 +138,6 @@ class PcState extends ChangeNotifier {
     String folder,
     Future<Clash> Function(String existingPath) onClash,
   ) async {
-    // An older phone app cannot check copies. Better to know before copying.
-    await ask((client) => client.duplicates());
     final copier = Copier(
       phoneId: client!.phone.fingerprint,
       client: () => client,
@@ -148,13 +146,20 @@ class PcState extends ChangeNotifier {
       verify: true,
       onProgress: _onProgress,
     );
-    final result = await _run(copier, () => copier.copy(files, folder));
-    final versions = copier.verified;
-    if (versions.isEmpty) return (result, const <ChangeResult>[]);
-    final trashed = await change(
-      (client) => client.trash(versions.keys.toList(), versions: versions),
-    );
-    return (result, trashed);
+    // Busy until the end, so that nothing else changes these files meanwhile.
+    return _run(copier, () async {
+      // An older phone app cannot check copies. Better to know that first.
+      await ask((client) => client.checkCanHash());
+      final result = await copier.copy(files, folder);
+      final versions = copier.verified;
+      if (versions.isEmpty) return (result, const <ChangeResult>[]);
+      result.isTrashing = true;
+      notifyListeners();
+      final trashed = await change(
+        (client) => client.trash(versions.keys.toList(), versions: versions),
+      );
+      return (result, trashed);
+    });
   }
 
   /// Copies files and folders of this PC into a folder on the phone.
@@ -189,10 +194,7 @@ class PcState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<CopyProgress> _run(
-    RunningCopy running,
-    Future<CopyProgress> Function() work,
-  ) async {
+  Future<T> _run<T>(RunningCopy running, Future<T> Function() work) async {
     if (copier != null) throw StateError('A copy is already running');
     copier = running;
     notifyListeners();

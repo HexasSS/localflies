@@ -148,6 +148,33 @@ void main() {
       expect((await client.listTrash()).length, 2);
     });
 
+    test('one copy stays when two requests overlap', () async {
+      for (var round = 0; round < 5; round++) {
+        await put('a$round.jpg', round + 1);
+        await put('b$round.jpg', round + 1);
+      }
+      final groups = paths(await search());
+      await Future.wait([
+        client.trashDuplicates([for (final group in groups) group.first]),
+        client.trashDuplicates([for (final group in groups) group.last]),
+        client.trash(['S/a0.jpg']),
+      ]);
+      for (var round = 1; round < 5; round++) {
+        final left = [
+          for (final name in ['a$round.jpg', 'b$round.jpg'])
+            if (await onPhone(name).exists()) name,
+        ];
+        expect(left.length, 1);
+      }
+    });
+
+    test('files in hidden folders are left alone', () async {
+      await put('DCIM/a.jpg', 1);
+      await put('Pictures/.app/a.jpg', 1);
+      await put('.cache/deep/a.jpg', 1);
+      expect((await search()).groups, isEmpty);
+    });
+
     test('stay when the other copy changed since the search', () async {
       await put('a.jpg', 1);
       await put('b.jpg', 1);
@@ -233,6 +260,111 @@ void main() {
       expect(result.failed.single, contains('not identical'));
       expect(damaged.verified, isEmpty);
       expect(await pc.list().toList(), isEmpty);
+    });
+
+    test('cancelling a check is quick, on the phone too', () async {
+      // Large enough to take seconds to hash. The PC has it already, so nothing
+      // needs to be copied first.
+      for (final file in [onPhone('long.mp4'), onPc('long.mp4')]) {
+        final open = await file.open(mode: FileMode.write);
+        await open.truncate(1500000000);
+        await open.close();
+      }
+      final copying = copier();
+      final ended = expectLater(
+        copying.copy(await client.list('S'), pc.path),
+        throwsA(isA<CopyCancelled>()),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(server.hashing, 1);
+      final sinceCancel = Stopwatch()..start();
+      copying.cancel();
+      await ended;
+      expect(sinceCancel.elapsedMilliseconds, lessThan(1000));
+      // The phone notices that nobody waits any more.
+      while (server.hashing > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(sinceCancel.elapsedMilliseconds, lessThan(3000));
+      expect(await onPc('long.mp4').exists(), isTrue);
+    });
+
+    test('cancelling a check leaves nothing behind', () async {
+      await put('a.jpg', 1);
+      late final Copier copying;
+      copying = copier(
+        onProgress: (progress) {
+          if (progress.isChecking) copying.cancel();
+        },
+      );
+      await expectLater(
+        copying.copy(await client.list('S'), pc.path),
+        throwsA(isA<CopyCancelled>()),
+      );
+      expect(await pc.list().toList(), isEmpty);
+    });
+
+    test('an error during the check leaves nothing behind', () async {
+      await put('a.jpg', 1);
+      final failing = copier(
+        onProgress: (progress) {
+          if (progress.isChecking) onPhone('a.jpg').deleteSync();
+        },
+      );
+      final result = await failing.copy(await client.list('S'), pc.path);
+      expect(result.failed.length, 1);
+      expect(await pc.list().toList(), isEmpty);
+    });
+
+    test('a lost connection keeps what arrived', () async {
+      await put('a.jpg', 1);
+      final away = PcClient(paired.at('127.0.0.1', 1));
+      addTearDown(away.close);
+      var isAway = false;
+      final cut = Copier(
+        phoneId: paired.fingerprint,
+        client: () => isAway ? away : client,
+        onClash: (_) async => Clash.skip,
+        verify: true,
+        retryDelay: Duration.zero,
+        onProgress: (progress) {
+          if (progress.isChecking) isAway = true;
+        },
+      );
+      await expectLater(
+        cut.copy(await client.list('S'), pc.path),
+        throwsA(isA<ConnectionLostException>()),
+      );
+      expect((await pc.list().toList()).single.path, endsWith('.part'));
+      final result = await copier().copy(await client.list('S'), pc.path);
+      expect(result.filesDone, 1);
+      expect((await pc.list().toList()).single.path, onPc('a.jpg').path);
+    });
+
+    test('the PC stays busy until the originals are in the trash', () async {
+      await put('a.jpg', 1);
+      final state = stateWithPhone();
+      final busy = <bool>[];
+      state.changes.addListener(() => busy.add(state.copier != null));
+      await state.copyThenTrash(
+        await client.list('S'),
+        pc.path,
+        (_) async => Clash.skip,
+      );
+      expect(busy, [true]);
+      expect(state.copier, isNull);
+    });
+
+    test('files with one name are recognized when copied again', () async {
+      await put('a/x.jpg', 1);
+      await put('b/x.jpg', 2);
+      final files = [...await client.list('S/a'), ...await client.list('S/b')];
+      await copier().copy(files, pc.path);
+      final again = copier();
+      await again.copy(files, pc.path);
+      expect(again.verified.length, 2);
+      expect((await pc.list().toList()).length, 2);
+      expect((await onPc('x (1).jpg').readAsBytes())[200000], 2);
     });
 
     test('skipped files stay on the phone', () async {

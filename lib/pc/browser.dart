@@ -231,7 +231,9 @@ class CopyBar extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    progress.filesTotal == 0
+                    progress.isTrashing
+                        ? 'Moving the originals to the trash on your phone'
+                        : progress.filesTotal == 0
                         ? 'Preparing to copy'
                         : '${progress.isChecking ? 'Checking' : 'Copying'} '
                               '${progress.current} '
@@ -252,7 +254,8 @@ class CopyBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 16),
-            TextButton(onPressed: copier.cancel, child: const Text('Cancel')),
+            if (!progress.isTrashing)
+              TextButton(onPressed: copier.cancel, child: const Text('Cancel')),
           ],
         ),
       ),

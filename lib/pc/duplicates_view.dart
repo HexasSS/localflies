@@ -17,9 +17,10 @@ import 'thumbnail.dart';
 /// Files with the same content. It has a selection of its own, because these
 /// files are deleted in their own way: one of each always stays.
 class DuplicatesView extends StatefulWidget {
-  const DuplicatesView({super.key, required this.state});
+  const DuplicatesView({super.key, required this.state, required this.scan});
 
   final PcState state;
+  final PhoneScan scan;
 
   @override
   State<DuplicatesView> createState() => _DuplicatesViewState();
@@ -33,23 +34,48 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   String? _error;
   Timer? _poll;
 
+  /// A search waits for a new scan, to know about new files too.
+  bool _isScanning = false;
+
+  /// When the scan before that one ended.
+  DateTime? _lastScan;
+
   @override
   void initState() {
     super.initState();
     widget.state.changes.addListener(_refresh);
+    widget.scan.addListener(_onScan);
     _refresh();
   }
 
   @override
   void dispose() {
     widget.state.changes.removeListener(_refresh);
+    widget.scan.removeListener(_onScan);
     _poll?.cancel();
     _selection.dispose();
     super.dispose();
   }
 
   Future<void> _refresh() => _ask((client) => client.duplicates());
-  Future<void> _search() => _ask((client) => client.findDuplicates());
+
+  void _search() {
+    setState(() => _isScanning = true);
+    _lastScan = widget.scan.status?.finished;
+    widget.scan.start();
+  }
+
+  void _onScan() {
+    if (!_isScanning) return;
+    final status = widget.scan.status;
+    if (widget.scan.error == null && status?.state == ScanState.running) return;
+    setState(() => _isScanning = false);
+    // Without a new result, the scan was cancelled or failed.
+    if (widget.scan.error == null && status?.finished != _lastScan) {
+      _ask((client) => client.findDuplicates());
+    }
+  }
+
   Future<void> _cancel() => _ask((client) => client.cancelDuplicates());
 
   Future<void> _ask(Future<DuplicateStatus> Function(PcClient) request) async {
@@ -111,7 +137,8 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           'from the trash.',
       action: 'Move to trash',
     );
-    if (!confirmed || !mounted) return;
+    // A copy may have started from a drag meanwhile.
+    if (!confirmed || !mounted || widget.state.copier != null) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
       final results = await withProgress(
@@ -136,10 +163,22 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     }
     final status = _status;
     if (status == null) return const Center(child: CircularProgressIndicator());
+    if (_isScanning) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 16),
+            Text('Looking for new files first'),
+          ],
+        ),
+      );
+    }
     if (status.state == ScanState.running) return _searching(status);
     if (status.finished == null) return _firstSearch(status);
     return ListenableBuilder(
-      listenable: _selection,
+      listenable: Listenable.merge([_selection, widget.state]),
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -234,7 +273,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             FilledButton.icon(
-              onPressed: selected.isEmpty ? null : _trash,
+              onPressed: selected.isEmpty || widget.state.copier != null
+                  ? null
+                  : _trash,
               icon: const Icon(Icons.delete_outline),
               label: Text(
                 selected.isEmpty

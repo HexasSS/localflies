@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -11,18 +12,51 @@ import 'models.dart';
 import 'shared_tree.dart';
 import 'storage_scan.dart';
 
-/// The SHA-256 of a file's content.
-Future<String> hashFile(String path) => Isolate.run(() => _hash(File(path)));
+/// The SHA-256 of a file's content, or null when [stop] completed first. The
+/// file is closed by the time this answers.
+Future<String?> hashFile(String path, {Future<void>? stop}) async {
+  final port = ReceivePort();
+  await Isolate.spawn(_hashInIsolate, (
+    port.sendPort,
+    path,
+  ), onError: port.sendPort);
+  await for (final message in port) {
+    switch (message) {
+      case final SendPort control:
+        unawaited(stop?.then((_) => control.send(null)));
+      case final List<Object?> error:
+        throw FileSystemException('${error.first}', path);
+      default:
+        return message as String?;
+    }
+  }
+  return null;
+}
 
-Future<String> _hash(File file, [void Function(int bytes)? onRead]) async {
-  final digest = await sha256
-      .bind(
-        file.openRead().map((chunk) {
-          onRead?.call(chunk.length);
-          return chunk;
-        }),
-      )
-      .first;
+Future<void> _hashInIsolate((SendPort, String) job) async {
+  final (port, path) = job;
+  final control = ReceivePort();
+  port.send(control.sendPort);
+  var isStopped = false;
+  control.listen((_) => isStopped = true);
+  Isolate.exit(port, await _hash(File(path), isStopped: () => isStopped));
+}
+
+Future<String?> _hash(
+  File file, {
+  void Function(int bytes)? onRead,
+  bool Function()? isStopped,
+}) async {
+  Digest? digest;
+  final input = sha256.startChunkedConversion(
+    ChunkedConversionSink.withCallback((found) => digest = found.single),
+  );
+  await for (final chunk in file.openRead()) {
+    if (isStopped?.call() ?? false) return null;
+    input.add(chunk);
+    onRead?.call(chunk.length);
+  }
+  input.close();
   return '$digest';
 }
 
@@ -145,12 +179,15 @@ Future<List<List<RemoteEntry>>> findDuplicates(
         await _split(
           tree,
           alike,
-          (file) => _hash(file, (bytes) {
-            read += bytes;
-            if (sinceReport.elapsedMilliseconds < 200) return;
-            sinceReport.reset();
-            onProgress?.call(finished + read);
-          }),
+          (file) async => (await _hash(
+            file,
+            onRead: (bytes) {
+              read += bytes;
+              if (sinceReport.elapsedMilliseconds < 200) return;
+              sinceReport.reset();
+              onProgress?.call(finished + read);
+            },
+          ))!,
         ),
       );
     }

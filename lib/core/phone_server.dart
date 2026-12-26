@@ -346,6 +346,8 @@ class PhoneServer {
         duplicates.cancel();
         return _reply(request, (await _duplicateStatus()).toJson());
       case 'GET /v1/hash':
+        // Without a path, the PC only asks whether this app can check copies.
+        if (!query.containsKey('path')) return _reply(request, {'ok': true});
         return _sendHash(request, await tree.resolve(query['path'] ?? ''), pc);
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
@@ -451,33 +453,35 @@ class PhoneServer {
     StillAllowed isAllowed,
   ) async {
     final going = paths.toSet();
-    final versions = <String, String>{};
-    for (final group in duplicates.groups) {
-      final chosen = group.where((file) => going.contains(file.path)).toList();
-      if (chosen.isEmpty) continue;
-      final staying = [
+    final found = <String, (RemoteEntry, List<RemoteEntry>)>{
+      for (final group in duplicates.groups)
         for (final file in group)
-          if (!going.contains(file.path)) file,
-      ];
-      if ((await _unchanged(staying)).isEmpty) continue;
-      for (final file in chosen) {
-        versions[file.path] = file.version;
-      }
-    }
-    final done = await changes.trash(
-      versions.keys.toList(),
-      versions: versions,
+          if (going.contains(file.path))
+            file.path: (
+              file,
+              [
+                for (final other in group)
+                  if (!going.contains(other.path)) other,
+              ],
+            ),
+    };
+    return changes.trash(
+      paths,
+      versions: {
+        for (final MapEntry(:key, value: (file, _)) in found.entries)
+          key: file.version,
+      },
+      check: (path) async {
+        final others = found[path]?.$2 ?? const [];
+        for (final other in others) {
+          if (await tree.isUnchanged(other)) return;
+        }
+        throw const FriendlyException(
+          'No other copy of it was found, so it was kept.',
+        );
+      },
       isAllowed: isAllowed,
     );
-    return [
-      ...done,
-      for (final path in going)
-        if (!versions.containsKey(path))
-          ChangeResult(
-            path,
-            error: 'No other copy of it was found, so it was kept.',
-          ),
-    ];
   }
 
   void _index(List<String> paths) {
@@ -744,7 +748,10 @@ class PhoneServer {
     await response.close();
   }
 
-  static const _hashSign = Duration(seconds: 5);
+  static const _hashSign = Duration(seconds: 1);
+
+  /// How many files are being hashed for a PC right now.
+  int hashing = 0;
 
   /// Answers with the SHA-256 of a file. Reading a long video takes a while, so
   /// spaces, which JSON allows, show the PC that the phone is still at it.
@@ -758,33 +765,48 @@ class PhoneServer {
     }
 
     final before = await version();
-    final response = request.response..headers.contentType = ContentType.json;
-    var isDone = false;
-    final work = hashFile(path)
-        .then<String?>((hash) => hash, onError: (Object _) => null)
-        .whenComplete(() => isDone = true);
-    String? hash;
-    while (true) {
-      hash = await work.timeout(_hashSign, onTimeout: () => null);
-      if (isDone) break;
-      if (!paired.contains(pc)) return response.close();
-      response.write(' ');
-      await response.flush();
+    // The answer goes to the socket itself. Dart's HTTP server does not tell
+    // when the other side is gone, and hashing for nobody costs battery.
+    final response = request.response
+      ..headers.contentType = ContentType.json
+      ..headers.chunkedTransferEncoding = false
+      ..persistentConnection = false;
+    final socket = await response.detachSocket();
+    final stop = Completer<void>();
+    void end() {
+      if (!stop.isCompleted) stop.complete();
     }
+
+    socket.done.ignore();
+    socket.listen((_) {}, onDone: end, onError: (Object _) => end());
+    final sign = Timer.periodic(_hashSign, (_) {
+      isRunning && paired.contains(pc) ? socket.write(' ') : end();
+    });
+    String? hash;
+    hashing++;
+    try {
+      hash = await hashFile(path, stop: stop.future);
+    } on FileSystemException {
+      // Answered below.
+    } finally {
+      hashing--;
+      sign.cancel();
+    }
+    if (stop.isCompleted || !paired.contains(pc)) return socket.destroy();
     String? after;
     try {
       after = await version();
     } on FriendlyException {
       // It was removed meanwhile.
     }
-    response.write(
+    socket.write(
       jsonEncode(
-        hash != null && after == before && paired.contains(pc)
+        hash != null && after == before
             ? {'sha256': hash, 'version': before}
             : {'error': 'The file changed on the phone while it was checked.'},
       ),
     );
-    await response.close();
+    await socket.close();
   }
 
   Future<Map<String, dynamic>> _readBody(

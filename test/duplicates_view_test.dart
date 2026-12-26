@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/copier.dart';
 import 'package:localfiles/core/duplicates.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
@@ -8,6 +9,7 @@ import 'package:localfiles/core/storage_scan.dart';
 import 'package:localfiles/core/store.dart';
 import 'package:localfiles/pc/duplicates_view.dart';
 import 'package:localfiles/pc/pc_state.dart';
+import 'package:localfiles/pc/phone_scan.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Answers like a phone, without a network.
@@ -35,6 +37,20 @@ class _Phone extends PcClient {
     size: 1000000,
     modified: DateTime(2025),
   );
+
+  var scans = 0;
+
+  @override
+  Future<StorageStatus> storageStatus() async => StorageStatus(
+    state: ScanState.done,
+    finished: DateTime(2026, 1, 1, scans),
+  );
+
+  @override
+  Future<StorageStatus> scanStorage() {
+    scans++;
+    return storageStatus();
+  }
 
   @override
   Future<List<RemoteEntry>> list(String path) async => [];
@@ -77,9 +93,13 @@ void main() {
     addTearDown(phone.close);
     state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = phone;
+    final scan = PhoneScan(state);
+    addTearDown(scan.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: DuplicatesView(state: state)),
+        home: Scaffold(
+          body: DuplicatesView(state: state, scan: scan),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -126,6 +146,21 @@ void main() {
     expect(find.text('No duplicates found.'), findsOneWidget);
   });
 
+  testWidgets('nothing is deleted while a copy runs', (tester) async {
+    await show(tester);
+    state
+      ..copier = Copier(
+        phoneId: '',
+        client: () => phone,
+        onClash: (_) async => Clash.skip,
+      )
+      ..notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Delete 2 extra files'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move to trash'), findsNothing);
+  });
+
   testWidgets('a reload keeps the choice and never selects all', (
     tester,
   ) async {
@@ -158,6 +193,8 @@ void main() {
     expect(find.byType(Checkbox), findsNothing);
     await tester.tap(find.text('Find duplicates'));
     await tester.pumpAndSettle();
+    // It looks for new files first.
+    expect(phone.scans, 1);
     expect(find.byType(Checkbox), findsNWidgets(3));
   });
 }
