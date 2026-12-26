@@ -1,4 +1,4 @@
-# localfiles
+# localflies
 
 Android phone app (server) and Windows app (client) from one Flutter codebase.
 The behaviour is defined in docs/spec.md. Update it when behaviour changes.
@@ -21,6 +21,9 @@ The behaviour is defined in docs/spec.md. Update it when behaviour changes.
 
 ## Rules
 
+- The app was called localfiles. Identifiers keep that name (package and
+  application id, `.localfiles-*` files on the phone, protocol strings,
+  Windows `ProductName`). Renaming them would lose pairings or trashed files.
 - Every request except pairing goes through `_authorize`, and every path from
   the network through `SharedTree.resolve`. Never build a path another way.
 - The PC checks the phone's certificate fingerprint before it sends anything.

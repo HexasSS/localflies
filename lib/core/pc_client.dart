@@ -103,6 +103,9 @@ class _PinnedClient {
       queryParameters: query.isEmpty ? null : query,
     );
     HttpClientRequest? request;
+    // Why [content] stopped, if it did. Dart may report the short request
+    // instead, which would look like a lost connection and be tried again.
+    (Object, StackTrace)? contentError;
     try {
       request = await _http.openUrl(method, uri);
       request.followRedirects = false;
@@ -114,7 +117,13 @@ class _PinnedClient {
       if (content != null) {
         request.headers.contentType = ContentType.binary;
         request.contentLength = contentLength;
-        await _sendContent(request, content);
+        await _sendContent(
+          request,
+          content.handleError((Object error, StackTrace stack) {
+            contentError = (error, stack);
+            Error.throwWithStackTrace(error, stack);
+          }),
+        );
       }
       final response = await request.close().timeout(timeout);
       if (response.statusCode >= 300) {
@@ -128,6 +137,11 @@ class _PinnedClient {
         throw FriendlyException(message, status: response.statusCode);
       }
       return response;
+    } on HttpException {
+      if (contentError case (final error, final stack)?) {
+        Error.throwWithStackTrace(error, stack);
+      }
+      rethrow;
     } on HandshakeException {
       // Also thrown when Wi-Fi drops during the handshake.
       if (!_wrongPhone) rethrow;

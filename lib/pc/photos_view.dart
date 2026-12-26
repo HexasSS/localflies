@@ -147,7 +147,7 @@ class _PhotosViewState extends State<PhotosView> {
     final missing = page.where((entry) => !_isThere(entry));
     if (missing.isNotEmpty) {
       _missing = missing.any((entry) => entry.size > 0)
-          ? 'These files are in a part of the phone that localfiles cannot '
+          ? 'These files are in a part of the phone that localflies cannot '
                 'reach.'
           : "The phone's photo list still has $_offset items here, but the "
                 'files are gone.';

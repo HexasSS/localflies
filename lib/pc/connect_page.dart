@@ -97,7 +97,7 @@ class _ConnectPageState extends State<ConnectPage> {
                 Text('Connect your phone', style: text.headlineMedium),
                 const SizedBox(height: 16),
                 const Text(
-                  '1. Open localfiles on the phone and turn on sharing.\n'
+                  '1. Open localflies on the phone and turn on sharing.\n'
                   '2. Tap "Pair a computer".\n'
                   '3. Choose the phone below.',
                 ),

@@ -89,12 +89,14 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
+            // CompanyName and ProductName name the folder that holds the saved
+            // pairing and backup records. They keep the app's old name on purpose.
             VALUE "CompanyName", "dev.localfiles" "\0"
-            VALUE "FileDescription", "localfiles" "\0"
+            VALUE "FileDescription", "localflies" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "localfiles" "\0"
+            VALUE "InternalName", "localflies" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 dev.localfiles. All rights reserved." "\0"
-            VALUE "OriginalFilename", "localfiles.exe" "\0"
+            VALUE "OriginalFilename", "localflies.exe" "\0"
             VALUE "ProductName", "localfiles" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END

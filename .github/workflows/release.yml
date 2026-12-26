@@ -30,14 +30,14 @@ jobs:
           gh run view "$BUILD" --json conclusion,event,workflowName,headBranch,headSha > run.json
           # Builds of pull requests also run here, but were never reviewed.
           jq -e '.event == "push" and .conclusion == "success" and .workflowName == "Build" and .headBranch == "main"' run.json
-          gh run download "$BUILD" --name localfiles-android --dir android
-          gh run download "$BUILD" --name localfiles-windows --dir localfiles
-          mv android/app-release.apk "localfiles-$VERSION.apk"
-          zip -qr "localfiles-$VERSION-windows.zip" localfiles
+          gh run download "$BUILD" --name localflies-android --dir android
+          gh run download "$BUILD" --name localflies-windows --dir localflies
+          mv android/app-release.apk "localflies-$VERSION.apk"
+          zip -qr "localflies-$VERSION-windows.zip" localflies
       - name: Publish
         run: |
           gh release create "v$VERSION" \
-            "localfiles-$VERSION.apk" "localfiles-$VERSION-windows.zip" \
+            "localflies-$VERSION.apk" "localflies-$VERSION-windows.zip" \
             --target "$(jq -r .headSha run.json)" \
-            --title "localfiles $VERSION" \
-            --notes "Phone: tap the .apk file. PC: download the -windows.zip file, extract it, and run localfiles.exe."
+            --title "localflies $VERSION" \
+            --notes "Phone: tap the .apk file. PC: download the -windows.zip file, extract it, and run localflies.exe."

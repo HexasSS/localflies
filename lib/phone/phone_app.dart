@@ -33,7 +33,7 @@ class _PhoneHomeState extends State<PhoneHome> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: state,
     builder: (context, _) => Scaffold(
-      appBar: AppBar(title: const Text('localfiles')),
+      appBar: AppBar(title: const Text('localflies')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -45,7 +45,7 @@ class _PhoneHomeState extends State<PhoneHome> {
                 icon: Icons.folder_open,
                 title: 'Allow access to your files',
                 text:
-                    'localfiles needs "All files access" to show your photos '
+                    'localflies needs "All files access" to show your photos '
                     'and folders on your computer.',
                 button: 'Open settings',
                 onPressed: state.askFileAccess,
@@ -69,8 +69,8 @@ class _PhoneHomeState extends State<PhoneHome> {
                   title: 'Keep sharing with the screen off',
                   text:
                       'Android may pause sharing to save battery. Allow '
-                      'localfiles to run in the background. If sharing still '
-                      'stops, also allow background use for localfiles in '
+                      'localflies to run in the background. If sharing still '
+                      'stops, also allow background use for localflies in '
                       "your phone's own battery settings.",
                   button: 'Allow',
                   onPressed: state.askBattery,
@@ -142,7 +142,7 @@ class _PhoneHomeState extends State<PhoneHome> {
               ),
               title: const Text('Waiting for your computer'),
               subtitle: const Text(
-                'Open localfiles on the computer and choose this phone.',
+                'Open localflies on the computer and choose this phone.',
               ),
               trailing: TextButton(
                 onPressed: state.declinePairing,
