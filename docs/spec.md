@@ -7,7 +7,8 @@ organize them there, with no cable or cloud.
 | --- | --- | --- |
 | View | Folders, a photo and video grid by date with a filter for photos or videos, thumbnails, image preview | Video streaming, search |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic backup |
-| Organize | New folder, move, rename, delete to a restorable trash folder | Duplicate finder, bulk rename |
+| Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
+| Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
 
 ## Build order
@@ -38,6 +39,18 @@ address. Answers to that question are not trusted.
 6. Copies never overwrite a file without asking. Interrupted copies continue, and
    an incomplete file never has the final name.
 7. Sharing runs only while switched on, with a visible notification.
+
+## Storage map
+
+1. The phone adds up folder sizes itself, in the background, when the PC asks.
+   A scan only reads, does not follow links, and can be cancelled.
+2. The PC shows folders with their share of the parent folder, the 1,000 largest
+   files in total and per type, and the totals per type. Hidden folders count.
+3. Sizes are from the last scan, and the PC shows when that was. The phone keeps
+   them until sharing stops.
+4. What the scan cannot see is shown as "Apps and system". That is the used space
+   minus the files that were counted. Folders that Android keeps closed are
+   marked, never shown as empty.
 
 ## Android limits
 

@@ -44,6 +44,9 @@ Future<void> main(List<String> arguments) async {
         .take(limit)
         .toList(),
     thumbnail: (file, size) => File(file).readAsBytes(),
+    space: () async => {
+      'Internal storage': (total: 16000000000, free: 2000000000),
+    },
     onChanged: () {
       if (server.pairingRequest?.code case final code?) {
         stdout.writeln('Pairing code $code, accepted');

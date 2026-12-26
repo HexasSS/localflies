@@ -17,6 +17,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
@@ -81,6 +82,7 @@ object PhoneBridge {
                 result.success(null)
             }
             "roots" -> result.success(roots())
+            "space" -> background(result) { space() }
             "startService" -> attempt(result) { ShareService.start(context) }
             "stopService" -> attempt(result) { ShareService.stop(context) }
             "media" -> background(result) {
@@ -164,6 +166,15 @@ object PhoneBridge {
             roots[name] = directory.path
         }
         return roots
+    }
+
+    /** Total and free bytes of each root. */
+    private fun space(): Map<String, List<Long>> = buildMap {
+        for ((name, path) in roots()) {
+            // A memory card can be pulled out at any moment.
+            val stat = runCatching { StatFs(path) }.getOrNull() ?: continue
+            put(name, listOf(stat.totalBytes, stat.availableBytes))
+        }
     }
 
     /** Photos, videos or both, of all volumes, newest first. */
