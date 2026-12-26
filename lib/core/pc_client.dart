@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
+import 'phone_changes.dart';
 
 /// What the PC remembers about a paired phone.
 class PairedPhone {
@@ -83,6 +84,8 @@ class _PinnedClient {
     Map<String, String> query = const {},
     Map<String, String> headers = const {},
     Object? body,
+    Stream<List<int>>? content,
+    int contentLength = 0,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final uri = Uri(
@@ -100,6 +103,11 @@ class _PinnedClient {
       if (body != null) {
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
+      }
+      if (content != null) {
+        request.headers.contentType = ContentType.binary;
+        request.contentLength = contentLength;
+        await _sendContent(request, content);
       }
       final response = await request.close().timeout(timeout);
       if (response.statusCode >= 300) {
@@ -126,12 +134,35 @@ class _PinnedClient {
     }
   }
 
+  /// Sends a file, and gives up when the network accepts nothing for a while.
+  /// Without this a vanished phone would block for many minutes.
+  static Future<void> _sendContent(
+    HttpClientRequest request,
+    Stream<List<int>> content,
+  ) async {
+    void stalled() => request.abort(TimeoutException('The copy stalled'));
+    var watchdog = Timer(bodyTimeout, stalled);
+    try {
+      await request.addStream(
+        content.map((chunk) {
+          watchdog.cancel();
+          watchdog = Timer(bodyTimeout, stalled);
+          return chunk;
+        }),
+      );
+    } finally {
+      watchdog.cancel();
+    }
+  }
+
   Future<Map<String, dynamic>> json(
     String method,
     String path, {
     Map<String, String> query = const {},
     Map<String, String> headers = const {},
     Object? body,
+    Stream<List<int>>? content,
+    int contentLength = 0,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final response = await send(
@@ -140,6 +171,8 @@ class _PinnedClient {
       query: query,
       headers: headers,
       body: body,
+      content: content,
+      contentLength: contentLength,
       timeout: timeout,
     );
     final text = await utf8.decodeStream(response.timeout(bodyTimeout));
@@ -234,26 +267,157 @@ class PcClient {
   Future<List<RemoteEntry>> list(String path) =>
       _entries('/v1/list', {'path': path});
 
-  Future<List<RemoteEntry>> media({
-    MediaKind kind = MediaKind.all,
+  Future<List<RemoteEntry>> media(
+    MediaFilter filter, {
     int offset = 0,
     int limit = 200,
   }) => _entries('/v1/media', {
-    'kind': kind.name,
+    ...filter.toQuery(),
     'offset': '$offset',
     'limit': '$limit',
   });
 
-  Future<List<RemoteEntry>> _entries(
+  Future<List<Album>> albums(MediaKind kind) => _list(
+    'GET',
+    '/v1/albums',
+    'albums',
+    Album.fromJson,
+    query: {'kind': kind.name},
+  );
+
+  /// Creates a folder and returns its path.
+  Future<String> createFolder(String parent, String name) async {
+    final json = await _client.json(
+      'POST',
+      '/v1/folder',
+      headers: _auth,
+      body: {'parent': parent, 'name': name},
+    );
+    return json['path'] as String;
+  }
+
+  Future<ChangeResult> rename(String path, String name) async {
+    final json = await _client.json(
+      'POST',
+      '/v1/rename',
+      headers: _auth,
+      body: {'path': path, 'name': name},
+    );
+    return ChangeResult.fromJson(json);
+  }
+
+  /// Moves items into [folder]. Items whose name is taken come back with
+  /// [ChangeResult.clash] and stay where they are.
+  Future<List<ChangeResult>> move(
+    List<String> paths,
+    String folder, {
+    Clash clash = Clash.ask,
+  }) => _change('/v1/move', paths, {'folder': folder, 'clash': clash.name});
+
+  /// Moves items to the phone's trash. Give [versions], from
+  /// [RemoteEntry.version] by path, to keep files that changed since then.
+  Future<List<ChangeResult>> trash(
+    List<String> paths, {
+    Map<String, String> versions = const {},
+  }) => _change('/v1/trash', paths, {'versions': versions});
+
+  Future<List<TrashedItem>> listTrash() =>
+      _list('GET', '/v1/trash', 'items', TrashedItem.fromJson);
+
+  /// Puts items back, by [TrashedItem.id].
+  Future<List<ChangeResult>> restore(List<String> ids) =>
+      _change('/v1/trash/restore', ids);
+
+  /// Deletes trashed items, by [TrashedItem.id]. This cannot be undone, so ask
+  /// the person first.
+  Future<List<ChangeResult>> deleteForever(List<String> ids) =>
+      _change('/v1/trash/delete', ids);
+
+  /// Sends long lists in parts, so that no single request takes very long.
+  Future<List<ChangeResult>> _change(
     String route,
-    Map<String, String> query,
-  ) async {
-    final json = await _client.json('GET', route, query: query, headers: _auth);
+    List<String> items, [
+    Map<String, Object> options = const {},
+  ]) async => [
+    for (var i = 0; i < items.length; i += 50)
+      ...await _list(
+        'POST',
+        route,
+        'results',
+        ChangeResult.fromJson,
+        body: {...options, 'items': items.skip(i).take(50).toList()},
+        timeout: const Duration(minutes: 2),
+      ),
+  ];
+
+  Future<List<T>> _list<T>(
+    String method,
+    String route,
+    String key,
+    T Function(Map<String, dynamic>) parse, {
+    Map<String, String> query = const {},
+    Object? body,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final json = await _client.json(
+      method,
+      route,
+      query: query,
+      headers: _auth,
+      body: body,
+      timeout: timeout,
+    );
     return [
-      for (final entry in json['entries'] as List)
-        RemoteEntry.fromJson(entry as Map<String, dynamic>),
+      for (final item in json[key] as List) parse(item as Map<String, dynamic>),
     ];
   }
+
+  /// How much of a file already arrived, and whether its name is taken.
+  Future<(int, bool)> uploadStatus(UploadTarget target) async {
+    final json = await _client.json(
+      'GET',
+      '/v1/upload',
+      query: target.toQuery(),
+      headers: _auth,
+    );
+    return (json['offset'] as int, json['taken'] as bool);
+  }
+
+  Future<void> discardUpload(UploadTarget target) => _client.json(
+    'DELETE',
+    '/v1/upload',
+    query: target.toQuery(),
+    headers: _auth,
+    timeout: const Duration(seconds: 5),
+  );
+
+  /// Sends the rest of a file and returns its path on the phone.
+  Future<String> upload(
+    UploadTarget target,
+    int offset,
+    Clash clash,
+    Stream<List<int>> content,
+  ) async {
+    try {
+      final json = await _client.json(
+        'PUT',
+        '/v1/upload',
+        query: {...target.toQuery(), 'offset': '$offset', 'clash': clash.name},
+        headers: _auth,
+        content: content,
+        contentLength: target.size - offset,
+        timeout: const Duration(seconds: 60),
+      );
+      return json['path'] as String;
+    } on FriendlyException catch (error) {
+      // Out of step after a drop. Asking for the offset again solves it.
+      if (error.status == 416) throw ConnectionLostException(error.message);
+      rethrow;
+    }
+  }
+
+  Future<List<RemoteEntry>> _entries(String route, Map<String, String> query) =>
+      _list('GET', route, 'entries', RemoteEntry.fromJson, query: query);
 
   Future<Uint8List> thumbnail(String path, int size) async {
     final response = await _client.send(

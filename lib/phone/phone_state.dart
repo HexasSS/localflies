@@ -98,7 +98,9 @@ class PhoneState extends ChangeNotifier {
         identity: _identity,
         deviceName: name,
         tree: tree,
-        media: (kind, offset, limit) => _media(tree, kind, offset, limit),
+        media: (filter, offset, limit) => _media(tree, filter, offset, limit),
+        albums: (kind) => _albums(tree, kind),
+        onFilesChanged: (paths) => _channel.invokeMethod('scan', paths),
         thumbnail: (file, size) => _channel.invokeMethod<Uint8List>(
           'thumbnail',
           {'path': file, 'size': size},
@@ -192,17 +194,42 @@ class PhoneState extends ChangeNotifier {
 
   static Future<List<RemoteEntry>> _media(
     SharedTree tree,
-    MediaKind kind,
+    MediaFilter filter,
     int offset,
     int limit,
   ) async {
     final rows = await _channel.invokeListMethod<Map<Object?, Object?>>(
       'media',
-      {'kind': kind.name, 'offset': offset, 'limit': limit},
+      {
+        'kind': filter.kind.name,
+        'album': filter.album,
+        'oldestFirst': filter.oldestFirst,
+        'from': filter.from?.millisecondsSinceEpoch,
+        'offset': offset,
+        'limit': limit,
+      },
     );
     return Future.wait([
       for (final row in rows ?? <Map<Object?, Object?>>[])
         _mediaEntry(tree, row),
+    ]);
+  }
+
+  static Future<List<Album>> _albums(SharedTree tree, MediaKind kind) async {
+    final rows = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      'albums',
+      {'kind': kind.name},
+    );
+    return Future.wait([
+      for (final row in rows ?? <Map<Object?, Object?>>[])
+        _mediaEntry(tree, row['cover']! as Map<Object?, Object?>).then(
+          (cover) => Album(
+            id: row['id']! as String,
+            name: row['name']! as String,
+            count: row['count']! as int,
+            cover: cover,
+          ),
+        ),
     ]);
   }
 

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
+import 'albums_view.dart';
 import 'browser.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
@@ -28,6 +29,26 @@ class _PhotosViewState extends State<PhotosView> {
   final _seen = <String>{};
   final _scroll = ScrollController();
   MediaKind _kind = MediaKind.all;
+  bool _byAlbum = false;
+
+  /// The album that is open, if any.
+  Album? _album;
+  bool _oldestFirst = false;
+
+  /// The day the person jumped to, if any.
+  DateTime? _day;
+
+  MediaFilter get _filter => MediaFilter(
+    kind: _kind,
+    album: _album?.id,
+    oldestFirst: _oldestFirst,
+    // Newest first starts at the end of the chosen day.
+    from: switch (_day) {
+      null => null,
+      final day when _oldestFirst => day,
+      final day => DateTime(day.year, day.month, day.day + 1),
+    },
+  );
 
   /// Changes with every reload, so late answers for an old filter are ignored.
   int _generation = 0;
@@ -50,6 +71,8 @@ class _PhotosViewState extends State<PhotosView> {
   }
 
   Future<void> _reload() async {
+    // First, because scrolling can start a load that must count as old.
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     _generation++;
     _loading = false;
     _days.clear();
@@ -68,8 +91,7 @@ class _PhotosViewState extends State<PhotosView> {
     });
     try {
       final page = await widget.state.ask(
-        (client) =>
-            client.media(kind: _kind, offset: _offset, limit: _pageSize),
+        (client) => client.media(_filter, offset: _offset, limit: _pageSize),
       );
       if (!mounted || generation != _generation) return;
       _offset += page.length;
@@ -97,11 +119,37 @@ class _PhotosViewState extends State<PhotosView> {
     if (_scroll.position.extentAfter < 1200) _loadMore();
   }
 
-  void _filter(MediaKind kind) {
+  void _show({MediaKind? kind, bool? byAlbum, Album? album}) {
     widget.selection.clear();
-    _kind = kind;
+    setState(() {
+      if (byAlbum != null || album?.id != _album?.id) _day = null;
+      _kind = kind ?? _kind;
+      _byAlbum = byAlbum ?? _byAlbum;
+      _album = album;
+    });
+    if (!_byAlbum || album != null) _reload();
+  }
+
+  void _sort(bool oldestFirst) {
+    setState(() => _oldestFirst = oldestFirst);
     _reload();
   }
+
+  Future<void> _pickDay() async {
+    final day = await showDatePicker(
+      context: context,
+      initialDate: _day,
+      firstDate: DateTime(1990),
+      lastDate: DateTime.now(),
+      helpText: 'Go to date',
+    );
+    if (day == null || !mounted) return;
+    setState(() => _day = day);
+    _reload();
+  }
+
+  static String _dayName(DateTime day) =>
+      '${day.day} ${_months[day.month - 1]} ${day.year}';
 
   @override
   Widget build(BuildContext context) => Column(
@@ -109,18 +157,92 @@ class _PhotosViewState extends State<PhotosView> {
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-        child: SegmentedButton<MediaKind>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: MediaKind.all, label: Text('All')),
-            ButtonSegment(value: MediaKind.photos, label: Text('Photos')),
-            ButtonSegment(value: MediaKind.videos, label: Text('Videos')),
+        child: Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('By date')),
+                ButtonSegment(value: true, label: Text('Albums')),
+              ],
+              selected: {_byAlbum},
+              onSelectionChanged: (values) => _show(byAlbum: values.single),
+            ),
+            SegmentedButton<MediaKind>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: MediaKind.all, label: Text('All')),
+                ButtonSegment(value: MediaKind.photos, label: Text('Photos')),
+                ButtonSegment(value: MediaKind.videos, label: Text('Videos')),
+              ],
+              selected: {_kind},
+              onSelectionChanged: (kinds) =>
+                  _show(kind: kinds.single, album: _album),
+            ),
+            if (!_byAlbum || _album != null) ...[
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: false, label: Text('Newest first')),
+                  ButtonSegment(value: true, label: Text('Oldest first')),
+                ],
+                selected: {_oldestFirst},
+                onSelectionChanged: (values) => _sort(values.single),
+              ),
+              if (_day case final day?)
+                InputChip(
+                  label: Text('From ${_dayName(day)}'),
+                  onPressed: _pickDay,
+                  deleteButtonTooltipMessage: 'Show all dates',
+                  onDeleted: () {
+                    setState(() => _day = null);
+                    _reload();
+                  },
+                )
+              else
+                TextButton.icon(
+                  onPressed: _pickDay,
+                  icon: const Icon(Icons.calendar_month),
+                  label: const Text('Go to date'),
+                ),
+            ],
           ],
-          selected: {_kind},
-          onSelectionChanged: (kinds) => _filter(kinds.single),
         ),
       ),
-      Expanded(child: _grid(context)),
+      if (_album case final album?)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 20, 0),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'All albums',
+                onPressed: _show,
+                icon: const Icon(Icons.arrow_back),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  album.name,
+                  style: Theme.of(context).textTheme.titleLarge,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+      Expanded(
+        child: _byAlbum && _album == null
+            ? AlbumsView(
+                key: ValueKey(_kind),
+                state: widget.state,
+                kind: _kind,
+                onOpen: (album) => _show(album: album),
+              )
+            : _grid(context),
+      ),
     ],
   );
 
@@ -131,9 +253,9 @@ class _PhotosViewState extends State<PhotosView> {
         message:
             _error ??
             switch (_kind) {
-              MediaKind.all => 'There are no photos or videos on the phone.',
-              MediaKind.photos => 'There are no photos on the phone.',
-              MediaKind.videos => 'There are no videos on the phone.',
+              MediaKind.all => 'There are no photos or videos here.',
+              MediaKind.photos => 'There are no photos here.',
+              MediaKind.videos => 'There are no videos here.',
             },
         onRetry: _reload,
       );
@@ -153,7 +275,7 @@ class _PhotosViewState extends State<PhotosView> {
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
               sliver: SliverToBoxAdapter(
                 child: Text(
-                  '${day.day} ${_months[day.month - 1]} ${day.year}',
+                  _dayName(day),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),

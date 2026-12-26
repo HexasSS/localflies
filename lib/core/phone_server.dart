@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
+import 'pc_client.dart' show bodyTimeout;
+import 'phone_changes.dart';
 import 'shared_tree.dart';
 
 class PairedPc {
@@ -44,28 +46,33 @@ class PairingRequest {
   Timer? _revealTimer;
 }
 
-/// Photos and videos, newest first.
 typedef MediaPage = Future<List<RemoteEntry>> Function(
-  MediaKind kind,
+  MediaFilter filter,
   int offset,
   int limit,
 );
 
+/// Folders with photos or videos, the most recently used first.
+typedef AlbumList = Future<List<Album>> Function(MediaKind kind);
+
 /// A JPEG no larger than [size] pixels on its long edge, or null.
 typedef Thumbnailer = Future<Uint8List?> Function(String file, int size);
 
-/// The HTTPS server that runs on the phone. It is read-only in this version.
+/// The HTTPS server that runs on the phone.
 class PhoneServer {
   PhoneServer({
     required this.identity,
     required this.deviceName,
     required this.tree,
     required this.media,
+    required this.albums,
     required this.thumbnail,
     List<PairedPc> paired = const [],
     this.onChanged,
+    void Function(List<String> paths)? onFilesChanged,
     this.collectWindow = pairingWindow,
-  }) : paired = [...paired];
+  }) : paired = [...paired],
+       changes = PhoneChanges(tree, onChanged: onFilesChanged);
 
   static const pairingWindow = Duration(minutes: 2);
 
@@ -76,6 +83,8 @@ class PhoneServer {
   final String deviceName;
   final SharedTree tree;
   final MediaPage media;
+  final AlbumList albums;
+  final PhoneChanges changes;
   final Thumbnailer thumbnail;
   final List<PairedPc> paired;
 
@@ -251,11 +260,13 @@ class PhoneServer {
         final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
         return _reply(request, {'entries': entries});
       case 'GET /v1/media':
-        final kind = MediaKind.values.asNameMap()[query['kind'] ?? 'all'];
-        if (kind == null) throw const FormatException();
+        final filter = MediaFilter.fromQuery(query);
         final offset = max(0, int.parse(query['offset'] ?? '0'));
         final limit = int.parse(query['limit'] ?? '200').clamp(1, 500);
-        return _reply(request, {'entries': await media(kind, offset, limit)});
+        return _reply(request, {'entries': await media(filter, offset, limit)});
+      case 'GET /v1/albums':
+        final kind = _choice(MediaKind.values, query['kind'] ?? 'all');
+        return _reply(request, {'albums': await albums(kind)});
       case 'GET /v1/thumbnail':
         final size = int.parse(query['size'] ?? '256').clamp(64, 2048);
         final file = await tree.resolve(query['path'] ?? '');
@@ -271,8 +282,90 @@ class PhoneServer {
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
     }
+    return _change(request, route, query, pc);
+  }
+
+  Future<void> _change(
+    HttpRequest request,
+    String route,
+    Map<String, String> query,
+    PairedPc pc,
+  ) async {
+    Future<Map<String, dynamic>> body() => _readBody(request, 1 << 20);
+    List<String> items(Map<String, dynamic> body) => switch (body['items']) {
+      final List items => [for (final item in items) _text(item)],
+      _ => throw const FormatException(),
+    };
+    switch (route) {
+      case 'POST /v1/folder':
+        final options = await body();
+        final path = await changes.createFolder(
+          _text(options['parent']),
+          _text(options['name']),
+        );
+        return _reply(request, {'path': path});
+      case 'POST /v1/rename':
+        final options = await body();
+        final result = await changes.rename(
+          _text(options['path']),
+          _text(options['name']),
+        );
+        return _reply(request, result.toJson());
+      case 'POST /v1/move':
+        final options = await body();
+        final results = await changes.move(
+          items(options),
+          _text(options['folder']),
+          _choice(Clash.values, options['clash']),
+        );
+        return _reply(request, {'results': results});
+      case 'POST /v1/trash':
+        final options = await body();
+        final versions = options['versions'] ?? <String, dynamic>{};
+        if (versions is! Map<String, dynamic>) throw const FormatException();
+        final results = await changes.trash(
+          items(options),
+          versions: versions.map((path, it) => MapEntry(path, _text(it))),
+        );
+        return _reply(request, {'results': results});
+      case 'GET /v1/trash':
+        return _reply(request, {'items': await changes.listTrash()});
+      case 'POST /v1/trash/restore':
+        final results = await changes.restore(items(await body()));
+        return _reply(request, {'results': results});
+      case 'POST /v1/trash/delete':
+        final results = await changes.deleteForever(items(await body()));
+        return _reply(request, {'results': results});
+      case 'GET /v1/upload':
+        final (offset, isTaken) = await changes.uploadStatus(
+          UploadTarget.fromQuery(query),
+        );
+        return _reply(request, {'offset': offset, 'taken': isTaken});
+      case 'DELETE /v1/upload':
+        await changes.discardUpload(UploadTarget.fromQuery(query));
+        return _reply(request, {'ok': true});
+      case 'PUT /v1/upload':
+        final path = await changes.upload(
+          UploadTarget.fromQuery(query),
+          int.parse(query['offset'] ?? ''),
+          _choice(Clash.values, query['clash']),
+          request.timeout(bodyTimeout).map((chunk) => _whilePaired(pc, chunk)),
+        );
+        return _reply(request, {'path': path});
+    }
     throw const FriendlyException('Not found.', status: 404);
   }
+
+  /// Cuts a running copy when its computer is removed.
+  List<int> _whilePaired(PairedPc pc, List<int> chunk) => paired.contains(pc)
+      ? chunk
+      : throw const SocketException('This computer was removed');
+
+  static String _text(Object? value) =>
+      value is String ? value : throw const FormatException();
+
+  static T _choice<T extends Enum>(List<T> values, Object? name) =>
+      values.asNameMap()[name] ?? (throw const FormatException());
 
   Map<String, dynamic> _startPairing(Map<String, dynamic> body) {
     if (!isPairingOpen) {
@@ -368,21 +461,19 @@ class PhoneServer {
     }
     response.contentLength = stat.size - start;
     await response.addStream(
-      file.openRead(start, stat.size).map((chunk) {
-        if (!paired.contains(pc)) {
-          throw const SocketException('This computer was removed');
-        }
-        return chunk;
-      }),
+      file.openRead(start, stat.size).map((chunk) => _whilePaired(pc, chunk)),
     );
     await response.close();
   }
 
-  Future<Map<String, dynamic>> _readBody(HttpRequest request) async {
+  Future<Map<String, dynamic>> _readBody(
+    HttpRequest request, [
+    int limit = 4096,
+  ]) async {
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in request.timeout(const Duration(seconds: 10))) {
       bytes.add(chunk);
-      if (bytes.length > 4096) throw const FormatException();
+      if (bytes.length > limit) throw const FormatException();
     }
     final body = jsonDecode(utf8.decode(bytes.takeBytes()));
     if (body is! Map<String, dynamic>) throw const FormatException();

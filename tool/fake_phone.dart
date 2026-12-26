@@ -8,6 +8,7 @@ import 'package:localfiles/core/identity.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/phone_server.dart';
 import 'package:localfiles/core/shared_tree.dart';
+import 'package:path/path.dart' as p;
 
 Future<void> main(List<String> arguments) async {
   final folder = Directory(arguments.single).absolute.path;
@@ -32,17 +33,37 @@ Future<void> main(List<String> arguments) async {
     identity: Identity.generate(),
     deviceName: 'Fake phone',
     tree: tree,
-    media: (kind, offset, limit) async => media
-        .where(
-          (entry) => switch (kind) {
-            MediaKind.all => true,
-            MediaKind.photos => !entry.isMovie,
-            MediaKind.videos => entry.isMovie,
-          },
-        )
-        .skip(offset)
-        .take(limit)
-        .toList(),
+    media: (filter, offset, limit) async {
+      final from = filter.from;
+      final found = media.where((entry) {
+        if (filter.kind == MediaKind.photos && entry.isMovie) return false;
+        if (filter.kind == MediaKind.videos && !entry.isMovie) return false;
+        if (filter.album != null && p.dirname(entry.path) != filter.album) {
+          return false;
+        }
+        return from == null ||
+            entry.taken!.isBefore(from) != filter.oldestFirst;
+      }).toList();
+      final ordered = filter.oldestFirst ? found.reversed : found;
+      return ordered.skip(offset).take(limit).toList();
+    },
+    albums: (kind) async {
+      final albums = <String, List<RemoteEntry>>{};
+      for (final entry in media) {
+        if (kind == MediaKind.photos && entry.isMovie) continue;
+        if (kind == MediaKind.videos && !entry.isMovie) continue;
+        (albums[p.dirname(entry.path)] ??= []).add(entry);
+      }
+      return [
+        for (final MapEntry(key: path, value: entries) in albums.entries)
+          Album(
+            id: path,
+            name: p.basename(path),
+            count: entries.length,
+            cover: entries.first,
+          ),
+      ];
+    },
     thumbnail: (file, size) => File(file).readAsBytes(),
     onChanged: () {
       if (server.pairingRequest?.code case final code?) {

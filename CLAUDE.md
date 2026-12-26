@@ -24,8 +24,11 @@ The behaviour is defined in docs/spec.md. Update it when behaviour changes.
 - Every request except pairing goes through `_authorize`, and every path from
   the network through `SharedTree.resolve`. Never build a path another way.
 - The PC checks the phone's certificate fingerprint before it sends anything.
-- Never overwrite or delete a file without asking the person.
+- Never overwrite or delete a file without asking the person. On the phone, all
+  changes go through `PhoneChanges`, which only ever deletes from its trash.
+- From the PC, send changes with `PcState.change` and reads with `PcState.ask`.
 - Copies go to a `.part` file that is renamed only when complete.
-- Changes to pairing, access or copying need a test in `test/core_test.dart`.
+- Changes to pairing, access or copying need a test in `test/`. File operations
+  are in `test/changes_test.dart`, everything else in `test/core_test.dart`.
 - UI imports `package:material_ui/material_ui.dart`, not
   `package:flutter/material.dart`.

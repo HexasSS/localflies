@@ -35,6 +35,9 @@ class RemoteEntry {
   final DateTime? taken;
   final bool isVideo;
 
+  /// Changes whenever the file's content does, as far as size and date tell.
+  String get version => '$size-${modified?.millisecondsSinceEpoch}';
+
   String get name => path.split('/').last;
 
   bool get isPicture => const {
@@ -68,6 +71,145 @@ class RemoteEntry {
 }
 
 enum MediaKind { all, photos, videos }
+
+/// Which photos and videos to show, and in which order.
+class MediaFilter {
+  const MediaFilter({
+    this.kind = MediaKind.all,
+    this.album,
+    this.oldestFirst = false,
+    this.from,
+  });
+
+  factory MediaFilter.fromQuery(Map<String, String> query) => MediaFilter(
+    kind:
+        MediaKind.values.asNameMap()[query['kind'] ?? 'all'] ??
+        (throw const FormatException()),
+    album: query['album'],
+    oldestFirst: query['order'] == 'oldest',
+    from: query['from'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(int.parse(query['from']!)),
+  );
+
+  final MediaKind kind;
+
+  /// An [Album.id].
+  final String? album;
+  final bool oldestFirst;
+
+  /// Where to start. Newest first shows what was taken before this moment,
+  /// oldest first shows what was taken at or after it.
+  final DateTime? from;
+
+  Map<String, String> toQuery() => {
+    'kind': kind.name,
+    'album': ?album,
+    if (oldestFirst) 'order': 'oldest',
+    if (from != null) 'from': '${from!.millisecondsSinceEpoch}',
+  };
+}
+
+/// A folder that contains photos or videos.
+class Album {
+  const Album({
+    required this.id,
+    required this.name,
+    required this.count,
+    required this.cover,
+  });
+
+  factory Album.fromJson(Map<String, dynamic> json) => Album(
+    id: json['id'] as String,
+    name: json['name'] as String,
+    count: json['count'] as int,
+    cover: RemoteEntry.fromJson(json['cover'] as Map<String, dynamic>),
+  );
+
+  final String id;
+  final String name;
+  final int count;
+
+  /// The newest photo or video in it.
+  final RemoteEntry cover;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'count': count,
+    'cover': cover,
+  };
+}
+
+/// What to do when something with the same name is already there. Replacing on
+/// the phone moves the old item to the trash.
+enum Clash { ask, replace, keepBoth, skip }
+
+/// What happened to one item of a change on the phone.
+class ChangeResult {
+  const ChangeResult(this.path, {this.newPath, this.clash = false, this.error});
+
+  factory ChangeResult.fromJson(Map<String, dynamic> json) => ChangeResult(
+    json['path'] as String,
+    newPath: json['newPath'] as String?,
+    clash: json['clash'] as bool? ?? false,
+    error: json['error'] as String?,
+  );
+
+  final String path;
+  final String? newPath;
+
+  /// Nothing was changed, because the name is taken. Ask the person, then send
+  /// the item again with [Clash.replace] or [Clash.keepBoth].
+  final bool clash;
+  final String? error;
+
+  bool get isDone => !clash && error == null;
+
+  Map<String, dynamic> toJson() => {
+    'path': path,
+    if (newPath != null) 'newPath': newPath,
+    if (clash) 'clash': true,
+    if (error != null) 'error': error,
+  };
+}
+
+/// Something in the phone's trash.
+class TrashedItem {
+  const TrashedItem({
+    required this.id,
+    required this.original,
+    required this.trashed,
+    required this.entry,
+    required this.fileCount,
+  });
+
+  factory TrashedItem.fromJson(Map<String, dynamic> json) => TrashedItem(
+    id: json['id'] as String,
+    original: json['original'] as String,
+    trashed: DateTime.fromMillisecondsSinceEpoch(json['trashed'] as int),
+    entry: RemoteEntry.fromJson(json['entry'] as Map<String, dynamic>),
+    fileCount: json['files'] as int,
+  );
+
+  final String id;
+
+  /// Where it was, and where restoring puts it.
+  final String original;
+  final DateTime trashed;
+
+  /// Where it is now, for previews. The size includes everything in a folder.
+  final RemoteEntry entry;
+  final int fileCount;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'original': original,
+    'trashed': trashed.millisecondsSinceEpoch,
+    'entry': entry,
+    'files': fileCount,
+  };
+}
 
 /// The phone could not be reached, or something else answered in its place.
 /// Trying again, possibly at a new address, can help.

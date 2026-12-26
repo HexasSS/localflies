@@ -1,8 +1,15 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+
+/// Marks the app's own files: the trash and unfinished copies.
+const ownPrefix = '.localfiles-';
+
+/// Deleted files wait here, in the storage they came from.
+const trashFolder = '.localfiles-trash';
 
 /// Maps the paths a PC may ask for onto real folders, and refuses anything
 /// outside them.
@@ -48,12 +55,52 @@ class SharedTree {
     return real;
   }
 
+  /// Where [name] is, or would be, inside [remoteFolder]. Unlike [resolve] it
+  /// does not follow a link at the end, so changes hit the link's name only.
+  Future<String> resolveChild(String remoteFolder, String name) async {
+    final isUnsafe =
+        const {'', '.', '..'}.contains(name) ||
+        name.contains(RegExp(r'[/\\\x00]')) ||
+        isInTrash(remoteFolder);
+    if (isUnsafe) {
+      throw const FriendlyException('That path is not shared.', status: 403);
+    }
+    final folder = await resolve(remoteFolder);
+    if (!await FileSystemEntity.isDirectory(folder)) {
+      throw const FriendlyException('That is not a folder.');
+    }
+    return p.join(folder, name);
+  }
+
+  /// Android's storage ignores case, so this does too.
+  static bool isInTrash(String remotePath) =>
+      remotePath.toLowerCase().split('/').contains(trashFolder);
+
+  /// Refuses new names that Android's shared storage cannot hold.
+  static void checkName(String name) {
+    if (name.isEmpty ||
+        name == '.' ||
+        name == '..' ||
+        name.trim() != name ||
+        name.toLowerCase().startsWith(ownPrefix) ||
+        name.contains(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'))) {
+      throw const FriendlyException(
+        'That name cannot be used. Avoid these characters: '
+        r'< > : " / \ | ? *',
+      );
+    }
+    if (utf8.encode(name).length > 240) {
+      throw const FriendlyException('That name is too long.');
+    }
+  }
+
   Future<List<RemoteEntry>> list(String remotePath) async {
     final directory = Directory(await resolve(remotePath));
     final entries = <RemoteEntry>[];
     try {
       await for (final item in directory.list(followLinks: false)) {
         if (item is! File && item is! Directory) continue;
+        if (p.basename(item.path).startsWith(ownPrefix)) continue;
         final stat = await item.stat();
         if (stat.type == FileSystemEntityType.notFound) continue;
         entries.add(

@@ -3,11 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/connection_retry.dart';
 import '../core/copier.dart';
 import '../core/discovery.dart';
 import '../core/models.dart';
 import '../core/pc_client.dart';
 import '../core/store.dart';
+import '../core/uploader.dart';
 
 /// Words for the person, whatever went wrong.
 String explain(Object error) => switch (error) {
@@ -27,7 +29,7 @@ class PcState extends ChangeNotifier {
   final JsonStore _store;
   final int findPort;
   PcClient? client;
-  Copier? copier;
+  RunningCopy? copier;
   Future<bool>? _relocating;
 
   Future<void> load() async {
@@ -91,23 +93,61 @@ class PcState extends ChangeNotifier {
     return false;
   }
 
+  /// Runs a request that changes files on the phone. It is sent only once: if
+  /// the answer gets lost, the change may have happened, and sending it again
+  /// could do something else.
+  Future<T> change<T>(Future<T> Function(PcClient) request) async {
+    // Finds the phone first if it moved to a new address.
+    await ask((client) => client.list(''));
+    try {
+      return await request(client!);
+    } on Exception catch (error) {
+      if (!isConnectionError(error)) rethrow;
+      throw const FriendlyException(
+        'The connection was lost. Refresh to see whether the change was made.',
+      );
+    }
+  }
+
   Future<CopyProgress> copy(
     List<RemoteEntry> items,
     String folder,
-    Future<Clash> Function(String) onClash,
-  ) async {
-    if (copier != null) throw StateError('A copy is already running');
-    final phone = client!.phone.fingerprint;
-    final running = copier = Copier(
-      phoneId: phone,
+    Future<Clash> Function(String existingPath) onClash,
+  ) {
+    final copier = Copier(
+      phoneId: client!.phone.fingerprint,
       client: () => client,
       reconnect: relocate,
       onClash: onClash,
       onProgress: (_) => notifyListeners(),
     );
+    return _run(copier, () => copier.copy(items, folder));
+  }
+
+  /// Copies files and folders of this PC into a folder on the phone.
+  Future<CopyProgress> copyToPhone(
+    List<String> localPaths,
+    String folder,
+    Future<Clash> Function(String remotePath) onClash,
+  ) {
+    final uploader = Uploader(
+      client: () => client,
+      reconnect: relocate,
+      onClash: onClash,
+      onProgress: (_) => notifyListeners(),
+    );
+    return _run(uploader, () => uploader.copy(localPaths, folder));
+  }
+
+  Future<CopyProgress> _run(
+    RunningCopy running,
+    Future<CopyProgress> Function() work,
+  ) async {
+    if (copier != null) throw StateError('A copy is already running');
+    copier = running;
     notifyListeners();
     try {
-      return await running.copy(items, folder);
+      return await work();
     } finally {
       copier = null;
       notifyListeners();
