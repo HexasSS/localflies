@@ -128,13 +128,22 @@ class SharedTree {
   /// The shared path for an absolute one, or null when it is not shared.
   String? toRemote(String absolutePath) {
     for (final MapEntry(key: name, value: root) in roots.entries) {
-      if (p.isWithin(root, absolutePath)) {
-        return p.posix.joinAll([
-          name,
-          ...p.split(p.relative(absolutePath, from: root)),
-        ]);
+      if (_below(root, absolutePath, name) case final path?) return path;
+    }
+    // [resolve] follows links, so its paths can start differently.
+    for (final MapEntry(key: name, value: root) in roots.entries) {
+      try {
+        final realRoot = Directory(root).resolveSymbolicLinksSync();
+        if (_below(realRoot, absolutePath, name) case final path?) return path;
+      } on FileSystemException {
+        // This storage was removed.
       }
     }
     return null;
   }
+
+  static String? _below(String root, String path, String name) =>
+      p.isWithin(root, path)
+      ? p.posix.joinAll([name, ...p.split(p.relative(path, from: root))])
+      : null;
 }

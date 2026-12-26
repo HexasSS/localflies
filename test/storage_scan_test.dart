@@ -182,6 +182,18 @@ void main() {
     });
   });
 
+  test('real paths are recognized when the storage itself is a link', () {
+    final link = Link(p.join(temp.path, 'sdcard'))..createSync(shared.path);
+    final tree = SharedTree({'Internal storage': link.path});
+    for (final root in [link.path, shared.resolveSymbolicLinksSync()]) {
+      expect(
+        tree.toRemote(p.join(root, 'DCIM', 'gone.jpg')),
+        'Internal storage/DCIM/gone.jpg',
+      );
+    }
+    expect(tree.toRemote(p.join(temp.path, 'secret')), isNull);
+  }, skip: Platform.isWindows ? 'Links need extra rights there' : false);
+
   group('over the network', () {
     late PhoneServer server;
     late PairedPhone phone;
