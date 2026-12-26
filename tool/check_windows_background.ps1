@@ -50,16 +50,18 @@ try {
   [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
   Wait-For 'closing quits' { $first.HasExited }
 
-  # A start while another copy holds on without a window waits for it.
-  $held = New-Object Threading.Mutex($true, 'Local\localfiles-pc')
-  $first = Start-App $exe
-  Start-Sleep -Seconds 3
-  if ($first.HasExited -or (Window) -ne [IntPtr]::Zero) {
-    throw "Did not wait: ended=$($first.HasExited) code=$($first.ExitCode) window=$(Window)"
+  foreach ($try in 1..25) {
+    $new = $false
+    $held = New-Object Threading.Mutex($true, 'Local\localfiles-pc', [ref]$new)
+    $first = Start-App $exe
+    Start-Sleep -Seconds 2
+    Write-Host "try ${try}: owned=$new ended=$($first.HasExited) window=$(Window) thread=$([Threading.Thread]::CurrentThread.ManagedThreadId)"
+    if (-not $first.HasExited -and (Window) -eq [IntPtr]::Zero -and $new) { $held.ReleaseMutex() }
+    $held.Dispose()
+    Get-Process localflies -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 200
   }
-  $held.ReleaseMutex()
-  $held.Dispose()
-  Wait-For 'it starts once the other lets go' { [Win]::IsWindowVisible((Window)) }
+  throw 'diagnosis run'
 
   # A start right after closing, while the old one may still be ending.
   [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
