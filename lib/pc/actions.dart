@@ -5,7 +5,6 @@ library;
 
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -13,6 +12,7 @@ import '../core/cleaning.dart';
 import '../core/connection_retry.dart';
 import '../core/models.dart';
 import 'browser.dart';
+import 'computer_picker.dart';
 import 'dialogs.dart';
 import 'folder_picker.dart';
 import 'pc_state.dart';
@@ -35,7 +35,7 @@ Future<void> copyToComputer(
   // The viewer can be closed while the copy runs. Questions and failures must
   // still reach the person, so they are shown from the window itself.
   final window = Navigator.of(context, rootNavigator: true).context;
-  final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
+  final folder = await pickComputerFolder(confirm: 'Copy here');
   if (folder == null || !window.mounted || state.copier != null) return;
   Clash? forAll;
   String message;
@@ -332,11 +332,9 @@ Future<void> addFiles(
   String folder,
 ) async {
   if (state.copier != null) return;
-  final files = await openFiles(confirmButtonText: 'Add');
+  final files = await pickComputerFiles(confirm: 'Add');
   if (files.isEmpty || !context.mounted) return;
-  await copyToPhone(context, state, [
-    for (final file in files) file.path,
-  ], folder);
+  await copyToPhone(context, state, files, folder);
 }
 
 /// Copies files and folders of this computer into [folder] on the phone, asking

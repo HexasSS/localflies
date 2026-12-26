@@ -1,4 +1,3 @@
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/photo_backup.dart';
@@ -6,6 +5,7 @@ import 'actions.dart';
 import 'album_picker.dart';
 import 'backup_state.dart';
 import 'browser.dart';
+import 'computer_picker.dart';
 import 'dialogs.dart';
 import 'pc_state.dart';
 import 'windows_settings.dart';
@@ -20,9 +20,9 @@ class BackupView extends StatelessWidget {
   /// Asks for the folder and for which photos. Nothing changes until all is
   /// answered.
   Future<void> _setUp(BuildContext context) async {
-    final folder = await getDirectoryPath(
-      initialDirectory: backup.folder,
-      confirmButtonText: 'Back up here',
+    final folder = await pickComputerFolder(
+      initial: backup.folder,
+      confirm: 'Back up here',
     );
     if (folder == null || !context.mounted) return;
     final choice = await showDialog<_Choice>(

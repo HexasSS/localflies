@@ -1,4 +1,3 @@
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -6,6 +5,7 @@ import '../core/connection_retry.dart';
 import '../core/models.dart';
 import 'actions.dart';
 import 'browser.dart';
+import 'computer_picker.dart';
 import 'dialogs.dart';
 import 'pc_state.dart';
 import 'phone_scan.dart';
@@ -30,7 +30,7 @@ Future<void> copyThenDelete(
     action: 'Choose a folder',
   );
   if (!confirmed) return;
-  final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
+  final folder = await pickComputerFolder(confirm: 'Copy here');
   if (folder == null || !context.mounted || state.copier != null) return;
   final messenger = ScaffoldMessenger.of(context);
   void say(String message) =>
