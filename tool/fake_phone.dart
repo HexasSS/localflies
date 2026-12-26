@@ -32,7 +32,17 @@ Future<void> main(List<String> arguments) async {
     identity: Identity.generate(),
     deviceName: 'Fake phone',
     tree: tree,
-    media: (offset, limit) async => media.skip(offset).take(limit).toList(),
+    media: (kind, offset, limit) async => media
+        .where(
+          (entry) => switch (kind) {
+            MediaKind.all => true,
+            MediaKind.photos => !entry.isMovie,
+            MediaKind.videos => entry.isMovie,
+          },
+        )
+        .skip(offset)
+        .take(limit)
+        .toList(),
     thumbnail: (file, size) => File(file).readAsBytes(),
     onChanged: () {
       if (server.pairingRequest?.code case final code?) {

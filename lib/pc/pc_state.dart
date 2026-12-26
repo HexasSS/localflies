@@ -46,10 +46,17 @@ class PcState extends ChangeNotifier {
 
   Future<void> forgetPhone() async {
     copier?.cancel();
-    client?.close();
+    final old = client;
     client = null;
     notifyListeners();
     await _store.write({});
+    try {
+      await old?.unpair();
+    } on Exception {
+      // The phone is away. It can still be removed there by hand.
+    } finally {
+      old?.close();
+    }
   }
 
   Future<List<FoundPhone>> search() => findPhones(port: findPort);
@@ -60,15 +67,15 @@ class PcState extends ChangeNotifier {
     try {
       return await request(client!);
     } on Exception catch (error) {
-      if (error is FriendlyException && error.status != null) rethrow;
-      if (error is FileSystemException) rethrow;
-      final relocated = await (_relocating ??= _relocate().whenComplete(
-        () => _relocating = null,
-      ));
-      if (!relocated || client == null) rethrow;
+      if (!isConnectionError(error)) rethrow;
+      if (!await relocate() || client == null) rethrow;
       return request(client!);
     }
   }
+
+  /// Looks for the phone again. True when it answered.
+  Future<bool> relocate() =>
+      _relocating ??= _relocate().whenComplete(() => _relocating = null);
 
   Future<bool> _relocate() async {
     final phone = client?.phone;
@@ -76,6 +83,8 @@ class PcState extends ChangeNotifier {
     for (final found in await search()) {
       if (found.id != phone.fingerprint) continue;
       if (client?.phone != phone) return client != null;
+      // Replacing the client would cut off a copy that is running.
+      if (found.host == phone.host && found.port == phone.port) return true;
       await usePhone(phone.at(found.host, found.port));
       return true;
     }
@@ -87,10 +96,12 @@ class PcState extends ChangeNotifier {
     String folder,
     Future<Clash> Function(String) onClash,
   ) async {
-    // A quick request first, so the copy starts at the phone's current address.
-    await ask((client) => client.list(''));
+    if (copier != null) throw StateError('A copy is already running');
+    final phone = client!.phone.fingerprint;
     final running = copier = Copier(
-      client: client!,
+      phoneId: phone,
+      client: () => client,
+      reconnect: relocate,
       onClash: onClash,
       onProgress: (_) => notifyListeners(),
     );

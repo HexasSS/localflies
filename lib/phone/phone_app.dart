@@ -53,6 +53,16 @@ class _PhoneHomeState extends State<PhoneHome> {
             else ...[
               _sharingCard(context),
               if (state.isSharing) _pairCard(context),
+              if (state.isSharing && !state.hasNotifications)
+                _AskCard(
+                  icon: Icons.notifications_off_outlined,
+                  title: 'Show when sharing is on',
+                  text:
+                      'Allow notifications so you can always see that sharing '
+                      'is on, and stop it from there.',
+                  button: 'Open settings',
+                  onPressed: state.askNotifications,
+                ),
               if (state.isSharing && !state.isBatteryUnrestricted)
                 _AskCard(
                   icon: Icons.battery_saver,
@@ -77,6 +87,9 @@ class _PhoneHomeState extends State<PhoneHome> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.computer),
                   title: Text(pc.name),
+                  subtitle: Text(
+                    'Paired ${pc.added.day}/${pc.added.month}/${pc.added.year}',
+                  ),
                   trailing: IconButton(
                     tooltip: 'Remove ${pc.name}',
                     icon: const Icon(Icons.delete_outline),

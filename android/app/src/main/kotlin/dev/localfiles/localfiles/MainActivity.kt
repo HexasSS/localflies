@@ -22,6 +22,25 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        PhoneBridge.activity = this
+    }
+
+    override fun onDestroy() {
+        if (PhoneBridge.activity === this) PhoneBridge.activity = null
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PhoneBridge.NOTIFICATIONS) PhoneBridge.notificationsAnswered()
+    }
+
     override fun shouldDestroyEngineWithHost(): Boolean = false
 
     private companion object {

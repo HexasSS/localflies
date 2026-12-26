@@ -33,9 +33,10 @@ class _BrowserPageState extends State<BrowserPage> {
   }
 
   Future<void> _copy() async {
+    if (state.copier != null) return;
     final items = _selection.items;
     final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
-    if (folder == null || !mounted) return;
+    if (folder == null || !mounted || state.copier != null) return;
     Clash? forAll;
     String message;
     var showFolder = true;

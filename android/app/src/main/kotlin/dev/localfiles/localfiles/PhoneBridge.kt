@@ -1,6 +1,9 @@
 package dev.localfiles.localfiles
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.NotificationManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -29,8 +32,12 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 
 /** The Android features that the Dart code needs. */
-@SuppressLint("StaticFieldLeak") // Holds the application context only.
+@SuppressLint("StaticFieldLeak") // The activity clears itself when destroyed.
 object PhoneBridge {
+    const val NOTIFICATIONS = 1
+
+    var activity: Activity? = null
+    private var notificationsResult: MethodChannel.Result? = null
     private val main = Handler(Looper.getMainLooper())
     private val workers = Executors.newFixedThreadPool(4)
     private lateinit var context: Context
@@ -63,17 +70,52 @@ object PhoneBridge {
                 openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
                 result.success(null)
             }
+            "hasNotifications" -> result.success(hasNotifications())
+            "askNotifications" -> askNotifications(result)
+            "openNotificationSettings" -> {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                result.success(null)
+            }
             "roots" -> result.success(roots())
             "startService" -> attempt(result) { ShareService.start(context) }
             "stopService" -> attempt(result) { ShareService.stop(context) }
             "media" -> background(result) {
-                media(call.argument<Int>("offset")!!, call.argument<Int>("limit")!!)
+                media(
+                    call.argument<String>("kind")!!,
+                    call.argument<Int>("offset")!!,
+                    call.argument<Int>("limit")!!,
+                )
             }
             "thumbnail" -> background(result) {
                 thumbnail(File(call.argument<String>("path")!!), call.argument<Int>("size")!!)
             }
             else -> result.notImplemented()
         }
+    }
+
+    private fun hasNotifications(): Boolean =
+        context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    private fun askNotifications(result: MethodChannel.Result) {
+        val current = activity
+        if (hasNotifications() || current == null ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        ) {
+            result.success(hasNotifications())
+            return
+        }
+        notificationsAnswered()
+        notificationsResult = result
+        current.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS)
+    }
+
+    fun notificationsAnswered() {
+        notificationsResult?.success(hasNotifications())
+        notificationsResult = null
     }
 
     private fun attempt(result: MethodChannel.Result, work: () -> Unit) {
@@ -124,8 +166,13 @@ object PhoneBridge {
         return roots
     }
 
-    /** Photos and videos of all volumes, newest first. */
-    private fun media(offset: Int, limit: Int): List<Map<String, Any?>> {
+    /** Photos, videos or both, of all volumes, newest first. */
+    private fun media(kind: String, offset: Int, limit: Int): List<Map<String, Any?>> {
+        val types = when (kind) {
+            "photos" -> "${FileColumns.MEDIA_TYPE_IMAGE}"
+            "videos" -> "${FileColumns.MEDIA_TYPE_VIDEO}"
+            else -> "${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO}"
+        }
         val columns = arrayOf(
             FileColumns.DATA,
             FileColumns.MEDIA_TYPE,
@@ -135,8 +182,7 @@ object PhoneBridge {
         val arguments = Bundle().apply {
             putString(
                 ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${FileColumns.MEDIA_TYPE} IN " +
-                    "(${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})",
+                "${FileColumns.MEDIA_TYPE} IN ($types)",
             )
             putString(
                 ContentResolver.QUERY_ARG_SQL_SORT_ORDER,

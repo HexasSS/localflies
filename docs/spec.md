@@ -5,7 +5,7 @@ organize them there, with no cable or cloud.
 
 | Area | In the first version | Later |
 | --- | --- | --- |
-| View | Folders, a photo and video grid by date, thumbnails, image preview | Video streaming, search |
+| View | Folders, a photo and video grid by date with a filter for photos or videos, thumbnails, image preview | Video streaming, search |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Duplicate finder, bulk rename |
 | Devices | One phone, one PC, same network | Several devices, access away from home |

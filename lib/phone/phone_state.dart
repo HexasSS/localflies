@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -20,15 +21,20 @@ class PhoneState extends ChangeNotifier {
   final _discovery = DiscoveryResponder();
   late Identity _identity;
   List<PairedPc> _paired = [];
+
+  /// Set before the server starts, so that removing a PC always reaches it.
   PhoneServer? _server;
+  Timer? _addressTimer;
 
   bool hasFileAccess = false;
+  bool hasNotifications = true;
   bool isBatteryUnrestricted = true;
+  bool isSharing = false;
   bool isBusy = false;
   String? error;
+  String _deviceName = '';
   List<String> addresses = [];
 
-  bool get isSharing => _server != null;
   bool get isPairingOpen => _server?.isPairingOpen ?? false;
   List<PairedPc> get paired => _paired;
 
@@ -63,11 +69,16 @@ class PhoneState extends ChangeNotifier {
     hasFileAccess = await _channel.invokeMethod<bool>('hasFileAccess') ?? false;
     isBatteryUnrestricted =
         await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? true;
+    hasNotifications =
+        await _channel.invokeMethod<bool>('hasNotifications') ?? true;
+    if (isSharing) await _refreshAddresses();
     if (!hasFileAccess && isSharing) await stop();
     notifyListeners();
   }
 
   Future<void> askFileAccess() => _channel.invokeMethod('askFileAccess');
+  Future<void> askNotifications() =>
+      _channel.invokeMethod('openNotificationSettings');
   Future<void> askBattery() => _channel.invokeMethod('askBatteryUnrestricted');
 
   Future<void> start() async {
@@ -77,6 +88,9 @@ class PhoneState extends ChangeNotifier {
     notifyListeners();
     PhoneServer? server;
     try {
+      // Android shows the "sharing is on" notification only after asking.
+      hasNotifications =
+          await _channel.invokeMethod<bool>('askNotifications') ?? false;
       final name = await _channel.invokeMethod<String>('deviceName') ?? 'Phone';
       final roots = await _channel.invokeMapMethod<String, String>('roots');
       final tree = SharedTree(roots ?? {});
@@ -84,7 +98,7 @@ class PhoneState extends ChangeNotifier {
         identity: _identity,
         deviceName: name,
         tree: tree,
-        media: (offset, limit) => _media(tree, offset, limit),
+        media: (kind, offset, limit) => _media(tree, kind, offset, limit),
         thumbnail: (file, size) => _channel.invokeMethod<Uint8List>(
           'thumbnail',
           {'path': file, 'size': size},
@@ -92,24 +106,18 @@ class PhoneState extends ChangeNotifier {
         paired: _paired,
         onChanged: _onServerChanged,
       );
-      await server.start();
-      await _discovery.start(
-        id: _identity.fingerprint,
-        name: name,
-        port: server.port,
-      );
-      await _channel.invokeMethod('startService');
       _server = server;
-      addresses = [
-        for (final interface in await NetworkInterface.list(
-          type: InternetAddressType.IPv4,
-        ))
-          if (interface.name.startsWith(RegExp('wlan|ap|swlan|eth')))
-            for (final address in interface.addresses) address.address,
-      ];
+      await server.start();
+      _deviceName = name;
+      await _refreshAddresses();
+      await _channel.invokeMethod('startService');
+      isSharing = true;
+      _addressTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => _refreshAddresses(),
+      );
     } catch (_) {
-      _discovery.stop();
-      await server?.stop();
+      await _stopEverything();
       error = 'Sharing could not start. Close and reopen the app, then retry.';
     } finally {
       isBusy = false;
@@ -118,12 +126,44 @@ class PhoneState extends ChangeNotifier {
   }
 
   Future<void> stop() async {
-    final server = _server;
-    if (server == null) return;
-    _server = null;
+    if (!isSharing) return;
+    await _stopEverything();
+    notifyListeners();
+  }
+
+  Future<void> _stopEverything() async {
+    isSharing = false;
+    _addressTimer?.cancel();
     _discovery.stop();
-    await server.stop();
+    addresses = [];
+    final server = _server;
+    await server?.stop();
+    _server = null;
     await _channel.invokeMethod('stopService');
+  }
+
+  /// Follows the phone to another network or address while sharing.
+  Future<void> _refreshAddresses() async {
+    final List<NetworkInterface> interfaces;
+    try {
+      interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    } on SocketException {
+      return;
+    }
+    final now = [
+      for (final interface in interfaces)
+        if (interface.name.startsWith(RegExp('wlan|ap|swlan|eth')))
+          for (final address in interface.addresses) address.address,
+    ];
+    final server = _server;
+    if (server == null || (listEquals(now, addresses) && isSharing)) return;
+    addresses = now;
+    _discovery.stop();
+    await _discovery.start(
+      id: _identity.fingerprint,
+      name: _deviceName,
+      port: server.port,
+    );
     notifyListeners();
   }
 
@@ -152,12 +192,13 @@ class PhoneState extends ChangeNotifier {
 
   static Future<List<RemoteEntry>> _media(
     SharedTree tree,
+    MediaKind kind,
     int offset,
     int limit,
   ) async {
     final rows = await _channel.invokeListMethod<Map<Object?, Object?>>(
       'media',
-      {'offset': offset, 'limit': limit},
+      {'kind': kind.name, 'offset': offset, 'limit': limit},
     );
     return Future.wait([
       for (final row in rows ?? <Map<Object?, Object?>>[])

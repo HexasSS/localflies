@@ -20,6 +20,7 @@ Matcher refusedWith(int status) =>
 
 /// Forwards connections and cuts the first [cuts] of them after
 /// [bytesBeforeCut] bytes, like Wi-Fi that drops in the middle of a copy.
+/// From connection [deadAfter] on, nothing gets through.
 class FlakyProxy {
   FlakyProxy(this._server, this.cuts, this.bytesBeforeCut);
 
@@ -29,6 +30,11 @@ class FlakyProxy {
     server.listen((client) async {
       final upstream = await Socket.connect('127.0.0.1', target);
       proxy.connections++;
+      if (proxy.connections > proxy.deadAfter) {
+        client.destroy();
+        upstream.destroy();
+        return;
+      }
       final cut = proxy.connections <= proxy.cuts;
       var sent = 0;
       void end() {
@@ -56,6 +62,7 @@ class FlakyProxy {
   final int cuts;
   final int bytesBeforeCut;
   int connections = 0;
+  int deadAfter = 1 << 30;
   int get port => _server.port;
   Future<void> stop() => _server.close();
 }
@@ -72,7 +79,12 @@ void main() {
       identity: id ?? identity,
       deviceName: 'Test phone',
       tree: SharedTree({'Internal storage': shared.path}),
-      media: (offset, limit) async => [],
+      media: (kind, offset, limit) async => [
+        if (kind != MediaKind.videos)
+          const RemoteEntry(path: 'p.jpg', isFolder: false),
+        if (kind != MediaKind.photos)
+          const RemoteEntry(path: 'v.mp4', isFolder: false, isVideo: true),
+      ],
       thumbnail: (file, size) async => Uint8List.fromList([1, 2, 3]),
     );
     await result.start(port: 0, address: InternetAddress.loopbackIPv4);
@@ -92,7 +104,8 @@ void main() {
   }
 
   Copier copier(PcClient client, {Clash clash = Clash.skip}) => Copier(
-    client: client,
+    phoneId: client.phone.fingerprint,
+    client: () => client,
     onClash: (_) async => clash,
     retryDelay: const Duration(milliseconds: 10),
   );
@@ -150,6 +163,41 @@ void main() {
       expect(server.paired, isEmpty);
     });
 
+    test('drops a key that the PC never collects', () async {
+      await server.stop();
+      server = PhoneServer(
+        identity: identity,
+        deviceName: 'Test phone',
+        tree: SharedTree({}),
+        media: (_, _, _) async => [],
+        thumbnail: (_, _) async => null,
+        collectWindow: const Duration(milliseconds: 50),
+      );
+      await server.start(port: 0, address: InternetAddress.loopbackIPv4);
+      server.openPairing();
+      final attempt = await PairingAttempt.start(
+        host: '127.0.0.1',
+        port: server.port,
+        pcName: 'PC',
+      );
+      server.acceptPairing();
+      expect(server.paired, hasLength(1));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(server.paired, isEmpty);
+      attempt.cancel();
+    });
+
+    test('pairing again replaces the old key', () async {
+      final old = PcClient(await pair(server));
+      final current = PcClient(await pair(server));
+      expect(server.paired, hasLength(1));
+      await expectLater(old.list(''), refusedWith(401));
+      await current.unpair();
+      expect(server.paired, isEmpty);
+      old.close();
+      current.close();
+    });
+
     test('cannot be accepted before the code is known', () async {
       server.openPairing();
       server.acceptPairing();
@@ -200,7 +248,10 @@ void main() {
       final phone = await pair(server);
       final impostor = await startServer(Identity.generate());
       final client = PcClient(phone.at('127.0.0.1', impostor.port));
-      await expectLater(client.list(''), throwsA(isA<FriendlyException>()));
+      await expectLater(
+        client.list(''),
+        throwsA(isA<ConnectionLostException>()),
+      );
       client.close();
       await impostor.stop();
     });
@@ -295,40 +346,109 @@ void main() {
       await proxy.stop();
     });
 
-    test('never presents a half copy as the file', () async {
+    test('survives more drops than retries while data arrives', () async {
       final phone = await pair(server);
-      final proxy = await FlakyProxy.start(server.port, 100, 200000);
+      final proxy = await FlakyProxy.start(server.port, 10, 200000);
       final direct = PcClient(phone);
       final entry = await bigEntry(direct);
       final client = PcClient(phone.at('127.0.0.1', proxy.port));
       final result = await copier(client).copy([entry], pc.path);
-      expect(result.failed, hasLength(1));
-      expect(File(p.join(pc.path, 'big.bin')).existsSync(), isFalse);
-
-      // Copying again later picks up the partial data.
-      final second = await copier(direct).copy([entry], pc.path);
-      expect(second.failed, isEmpty);
+      expect(result.failed, isEmpty);
+      expect(proxy.connections, greaterThan(10));
       expect(await File(p.join(pc.path, 'big.bin')).readAsBytes(), big);
       direct.close();
       client.close();
       await proxy.stop();
     });
 
-    test('does not mix two versions of a file', () async {
-      final phone = await pair(server);
-      final proxy = await FlakyProxy.start(server.port, 100, 200000);
+    Future<RemoteEntry> copyHalf(PairedPhone phone) async {
+      final proxy = await FlakyProxy.start(server.port, 1, 1000000)
+        ..deadAfter = 1;
       final direct = PcClient(phone);
       final entry = await bigEntry(direct);
       final client = PcClient(phone.at('127.0.0.1', proxy.port));
-      await copier(client).copy([entry], pc.path);
-      final changed = Uint8List.fromList(big.reversed.toList());
-      await bigFile.writeAsBytes(changed);
-      await bigFile.setLastModified(DateTime(2030));
-      await copier(direct).copy([entry], pc.path);
-      expect(await File(p.join(pc.path, 'big.bin')).readAsBytes(), changed);
+      await expectLater(
+        copier(client).copy([entry, entry, entry], pc.path),
+        throwsA(isA<ConnectionLostException>()),
+      );
+      // It gives up once, not once for every remaining file.
+      expect(proxy.connections, lessThan(8));
+      expect(File(p.join(pc.path, 'big.bin')).existsSync(), isFalse);
+      expect(pc.listSync(), hasLength(1));
       direct.close();
       client.close();
       await proxy.stop();
+      return entry;
+    }
+
+    test('stops when the phone is gone and continues later', () async {
+      final phone = await pair(server);
+      final entry = await copyHalf(phone);
+      final client = PcClient(phone);
+      final result = await copier(client).copy([entry], pc.path);
+      expect(result.failed, isEmpty);
+      expect(await File(p.join(pc.path, 'big.bin')).readAsBytes(), big);
+      expect(pc.listSync(), hasLength(1));
+      client.close();
+    });
+
+    test('does not mix two versions of a file', () async {
+      final phone = await pair(server);
+      final entry = await copyHalf(phone);
+      final changed = Uint8List.fromList(big.reversed.toList());
+      await bigFile.writeAsBytes(changed);
+      await bigFile.setLastModified(DateTime(2030));
+      final client = PcClient(phone);
+      await copier(client).copy([entry], pc.path);
+      expect(await File(p.join(pc.path, 'big.bin')).readAsBytes(), changed);
+      client.close();
+    });
+
+    test('follows the phone to a new address', () async {
+      final phone = await pair(server);
+      final dead = PcClient(phone.at('127.0.0.1', 1));
+      final live = PcClient(phone);
+      final entry = await bigEntry(live);
+      var current = dead;
+      final result = await Copier(
+        phoneId: phone.fingerprint,
+        client: () => current,
+        reconnect: () async => current = live,
+        onClash: (_) async => Clash.skip,
+        retryDelay: Duration.zero,
+      ).copy([entry], pc.path);
+      expect(result.filesDone, 1);
+      live.close();
+      dead.close();
+    });
+
+    test('one bad folder does not stop the others', () async {
+      await Directory(p.join(shared.path, 'Music')).create();
+      await File(p.join(shared.path, 'Music', 'song')).writeAsString('la');
+      await File(p.join(pc.path, 'DCIM')).writeAsString('a file in the way');
+      final client = PcClient(await pair(server));
+      final folders = (await client.list('Internal storage'))
+          .where((e) => e.isFolder)
+          .toList();
+      final result = await copier(client).copy(folders, pc.path);
+      expect(result.failed, hasLength(1));
+      expect(File(p.join(pc.path, 'Music', 'song')).existsSync(), isTrue);
+      client.close();
+    });
+
+    test('two files with one name never replace each other', () async {
+      await Directory(p.join(shared.path, 'Pictures')).create();
+      await File(p.join(shared.path, 'Pictures', 'A.jpg')).writeAsString('two');
+      await File(p.join(pc.path, 'a.jpg')).writeAsString('old');
+      final client = PcClient(await pair(server));
+      final items = [
+        ...await client.list('Internal storage/DCIM/Camera'),
+        ...await client.list('Internal storage/Pictures'),
+      ];
+      await copier(client, clash: Clash.replace).copy(items, pc.path);
+      expect(await File(p.join(pc.path, 'a.jpg')).readAsString(), 'photo');
+      expect(await File(p.join(pc.path, 'A (1).jpg')).readAsString(), 'two');
+      client.close();
     });
 
     test('never overwrites without being told to', () async {
@@ -361,6 +481,17 @@ void main() {
       expect(File(p.join(pc.path, 'empty')).lengthSync(), 0);
       client.close();
     });
+  });
+
+  test('the photo grid can be filtered', () async {
+    final client = PcClient(await pair(server));
+    Future<List<String>> names(MediaKind kind) async => [
+      for (final entry in await client.media(kind: kind)) entry.name,
+    ];
+    expect(await names(MediaKind.all), ['p.jpg', 'v.mp4']);
+    expect(await names(MediaKind.photos), ['p.jpg']);
+    expect(await names(MediaKind.videos), ['v.mp4']);
+    client.close();
   });
 
   test('file names are made safe for Windows', () {

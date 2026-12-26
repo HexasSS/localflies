@@ -26,6 +26,11 @@ class _PhotosViewState extends State<PhotosView> {
   static const _pageSize = 200;
   final _days = <DateTime, List<RemoteEntry>>{};
   final _seen = <String>{};
+  final _scroll = ScrollController();
+  MediaKind _kind = MediaKind.all;
+
+  /// Changes with every reload, so late answers for an old filter are ignored.
+  int _generation = 0;
   int _offset = 0;
   bool _loading = false;
   bool _complete = false;
@@ -34,11 +39,19 @@ class _PhotosViewState extends State<PhotosView> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_fillWindow);
     _loadMore();
   }
 
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   Future<void> _reload() async {
-    if (_loading) return;
+    _generation++;
+    _loading = false;
     _days.clear();
     _seen.clear();
     _offset = 0;
@@ -48,15 +61,17 @@ class _PhotosViewState extends State<PhotosView> {
 
   Future<void> _loadMore() async {
     if (_loading || _complete) return;
+    final generation = _generation;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final page = await widget.state.ask(
-        (client) => client.media(offset: _offset, limit: _pageSize),
+        (client) =>
+            client.media(kind: _kind, offset: _offset, limit: _pageSize),
       );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       _offset += page.length;
       _complete = page.length < _pageSize;
       for (final entry in page) {
@@ -67,30 +82,71 @@ class _PhotosViewState extends State<PhotosView> {
         (_days[day] ??= []).add(entry);
       }
     } catch (error) {
-      if (mounted) _error = explain(error);
+      if (generation == _generation) _error = explain(error);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _generation) {
+        setState(() => _loading = false);
+        // A large window can show a whole page without any scrolling.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _fillWindow());
+      }
     }
   }
 
-  bool _onScroll(ScrollNotification notification) {
-    if (notification.metrics.extentAfter < 1200 && _error == null) _loadMore();
-    return false;
+  void _fillWindow() {
+    if (!mounted || _error != null || !_scroll.hasClients) return;
+    if (_scroll.position.extentAfter < 1200) _loadMore();
+  }
+
+  void _filter(MediaKind kind) {
+    widget.selection.clear();
+    _kind = kind;
+    _reload();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+        child: SegmentedButton<MediaKind>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: MediaKind.all, label: Text('All')),
+            ButtonSegment(value: MediaKind.photos, label: Text('Photos')),
+            ButtonSegment(value: MediaKind.videos, label: Text('Videos')),
+          ],
+          selected: {_kind},
+          onSelectionChanged: (kinds) => _filter(kinds.single),
+        ),
+      ),
+      Expanded(child: _grid(context)),
+    ],
+  );
+
+  Widget _grid(BuildContext context) {
     if (_days.isEmpty) {
       if (_loading) return const Center(child: CircularProgressIndicator());
       return LoadError(
-        message: _error ?? 'There are no photos or videos on the phone.',
+        message:
+            _error ??
+            switch (_kind) {
+              MediaKind.all => 'There are no photos or videos on the phone.',
+              MediaKind.photos => 'There are no photos on the phone.',
+              MediaKind.videos => 'There are no videos on the phone.',
+            },
         onRetry: _reload,
       );
     }
     final all = [for (final day in _days.values) ...day];
-    return NotificationListener<ScrollNotification>(
-      onNotification: _onScroll,
+    return NotificationListener<ScrollMetricsNotification>(
+      // Making the window larger can reveal the end of the grid.
+      onNotification: (_) {
+        _fillWindow();
+        return false;
+      },
       child: CustomScrollView(
+        controller: _scroll,
         slivers: [
           for (final MapEntry(key: day, value: entries) in _days.entries) ...[
             SliverPadding(

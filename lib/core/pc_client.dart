@@ -48,6 +48,9 @@ class PairedPhone {
   };
 }
 
+/// How long a reply may pause before the connection counts as lost.
+const bodyTimeout = Duration(seconds: 20);
+
 /// An HTTPS client that only talks to one certificate. Self-signed
 /// certificates never pass normal validation, so every handshake reaches the
 /// callback below and is compared with the remembered fingerprint.
@@ -61,7 +64,8 @@ class _PinnedClient {
       ..badCertificateCallback = (certificate, _, _) {
         final seen = sha256Hex(certificate.der);
         fingerprint ??= seen;
-        return fingerprint == seen;
+        _wrongPhone = fingerprint != seen;
+        return !_wrongPhone;
       };
   }
 
@@ -71,6 +75,7 @@ class _PinnedClient {
   /// Null only before the first connection of a new pairing.
   String? fingerprint;
   late final HttpClient _http;
+  bool _wrongPhone = false;
 
   Future<HttpClientResponse> send(
     String method,
@@ -87,8 +92,9 @@ class _PinnedClient {
       path: path,
       queryParameters: query.isEmpty ? null : query,
     );
+    HttpClientRequest? request;
     try {
-      final request = await _http.openUrl(method, uri);
+      request = await _http.openUrl(method, uri);
       request.followRedirects = false;
       headers.forEach(request.headers.set);
       if (body != null) {
@@ -97,7 +103,7 @@ class _PinnedClient {
       }
       final response = await request.close().timeout(timeout);
       if (response.statusCode >= 300) {
-        final text = await utf8.decodeStream(response);
+        final text = await utf8.decodeStream(response.timeout(bodyTimeout));
         String message;
         try {
           message = (jsonDecode(text) as Map)['error'] as String;
@@ -108,9 +114,15 @@ class _PinnedClient {
       }
       return response;
     } on HandshakeException {
-      throw const FriendlyException(
-        'This is not the phone you paired with, so the connection was stopped.',
+      // Also thrown when Wi-Fi drops during the handshake.
+      if (!_wrongPhone) rethrow;
+      throw const ConnectionLostException(
+        'Another device answered instead of your phone, so the connection was '
+        'stopped.',
       );
+    } on TimeoutException {
+      request?.abort();
+      rethrow;
     }
   }
 
@@ -130,8 +142,8 @@ class _PinnedClient {
       body: body,
       timeout: timeout,
     );
-    return jsonDecode(await utf8.decodeStream(response))
-        as Map<String, dynamic>;
+    final text = await utf8.decodeStream(response.timeout(bodyTimeout));
+    return jsonDecode(text) as Map<String, dynamic>;
   }
 
   void close() => _http.close(force: true);
@@ -222,8 +234,15 @@ class PcClient {
   Future<List<RemoteEntry>> list(String path) =>
       _entries('/v1/list', {'path': path});
 
-  Future<List<RemoteEntry>> media({int offset = 0, int limit = 200}) =>
-      _entries('/v1/media', {'offset': '$offset', 'limit': '$limit'});
+  Future<List<RemoteEntry>> media({
+    MediaKind kind = MediaKind.all,
+    int offset = 0,
+    int limit = 200,
+  }) => _entries('/v1/media', {
+    'kind': kind.name,
+    'offset': '$offset',
+    'limit': '$limit',
+  });
 
   Future<List<RemoteEntry>> _entries(
     String route,
@@ -244,7 +263,7 @@ class PcClient {
       headers: _auth,
     );
     final bytes = BytesBuilder(copy: false);
-    await response.forEach(bytes.add);
+    await response.timeout(bodyTimeout).forEach(bytes.add);
     return bytes.takeBytes();
   }
 
@@ -265,6 +284,14 @@ class PcClient {
         HttpHeaders.ifRangeHeader: etag,
       },
     },
+  );
+
+  /// Asks the phone to forget this PC.
+  Future<void> unpair() => _client.json(
+    'POST',
+    '/v1/unpair',
+    headers: _auth,
+    timeout: const Duration(seconds: 5),
   );
 
   void close() => _client.close();

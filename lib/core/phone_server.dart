@@ -41,10 +41,15 @@ class PairingRequest {
   final String _phoneNonce;
   String? code;
   final _answer = Completer<String?>();
+  Timer? _revealTimer;
 }
 
 /// Photos and videos, newest first.
-typedef MediaPage = Future<List<RemoteEntry>> Function(int offset, int limit);
+typedef MediaPage = Future<List<RemoteEntry>> Function(
+  MediaKind kind,
+  int offset,
+  int limit,
+);
 
 /// A JPEG no larger than [size] pixels on its long edge, or null.
 typedef Thumbnailer = Future<Uint8List?> Function(String file, int size);
@@ -59,9 +64,13 @@ class PhoneServer {
     required this.thumbnail,
     List<PairedPc> paired = const [],
     this.onChanged,
+    this.collectWindow = pairingWindow,
   }) : paired = [...paired];
 
   static const pairingWindow = Duration(minutes: 2);
+
+  /// How long a PC may take between its two pairing messages.
+  static const revealWindow = Duration(seconds: 10);
 
   final Identity identity;
   final String deviceName;
@@ -69,6 +78,9 @@ class PhoneServer {
   final MediaPage media;
   final Thumbnailer thumbnail;
   final List<PairedPc> paired;
+
+  /// How long a PC may take to collect its key after the phone accepted.
+  final Duration collectWindow;
 
   /// Called when pairing state or the paired list changes.
   final void Function()? onChanged;
@@ -78,6 +90,7 @@ class PhoneServer {
   /// The last answered request, kept so that a PC that asks for the result
   /// after the person has answered on the phone still gets it once.
   PairingRequest? _answered;
+  PairedPc? _uncollected;
   Timer? _answeredTimer;
   DateTime? _pairingUntil;
   Timer? _pairingTimer;
@@ -103,8 +116,7 @@ class PhoneServer {
 
   Future<void> stop() async {
     closePairing();
-    _answeredTimer?.cancel();
-    _answered = null;
+    _dropUncollected();
     final server = _server;
     _server = null;
     await server?.close(force: true);
@@ -123,6 +135,7 @@ class PhoneServer {
     _pairingTimer?.cancel();
     _pairingUntil = null;
     final request = pairingRequest;
+    request?._revealTimer?.cancel();
     pairingRequest = null;
     if (request != null && !request._answer.isCompleted) {
       request._answer.complete(null);
@@ -133,19 +146,31 @@ class PhoneServer {
   void acceptPairing() {
     final request = pairingRequest;
     if (request == null || request.code == null || !isPairingOpen) return;
+    _dropUncollected();
     final token = randomToken();
-    paired.add(
-      PairedPc(
-        name: request.pcName,
-        tokenHash: sha256Hex(utf8.encode(token)),
-        added: DateTime.now(),
-      ),
+    final pc = PairedPc(
+      name: request.pcName,
+      tokenHash: sha256Hex(utf8.encode(token)),
+      added: DateTime.now(),
     );
+    // Pairing the same computer again replaces its old key.
+    paired
+      ..removeWhere((other) => other.name == pc.name)
+      ..add(pc);
+    _uncollected = pc;
     request._answer.complete(token);
     _answered = request;
-    _answeredTimer?.cancel();
-    _answeredTimer = Timer(pairingWindow, () => _answered = null);
+    _answeredTimer = Timer(collectWindow, _dropUncollected);
     closePairing();
+  }
+
+  /// Removes a PC that was accepted but never came for its key.
+  void _dropUncollected() {
+    _answeredTimer?.cancel();
+    _answered = null;
+    final pc = _uncollected;
+    _uncollected = null;
+    if (pc != null) removePc(pc);
   }
 
   void removePc(PairedPc pc) {
@@ -196,14 +221,18 @@ class PhoneServer {
             ? answered
             : _pairingById(query['session']);
         final token = await pairing._answer.future;
-        if (identical(_answered, pairing)) _answered = null;
         if (token == null) {
           throw const FriendlyException(
             'Pairing was declined or timed out on the phone.',
             status: 403,
           );
         }
-        return _reply(request, {'token': token, 'name': deviceName});
+        await _reply(request, {'token': token, 'name': deviceName});
+        if (identical(_answered, pairing)) {
+          _uncollected = null;
+          _dropUncollected();
+        }
+        return;
     }
 
     final pc = _authorize(request);
@@ -214,14 +243,19 @@ class PhoneServer {
       );
     }
     switch (route) {
+      case 'POST /v1/unpair':
+        removePc(pc);
+        return _reply(request, {'ok': true});
       case 'GET /v1/list':
         final path = query['path'] ?? '';
         final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
         return _reply(request, {'entries': entries});
       case 'GET /v1/media':
+        final kind = MediaKind.values.asNameMap()[query['kind'] ?? 'all'];
+        if (kind == null) throw const FormatException();
         final offset = max(0, int.parse(query['offset'] ?? '0'));
         final limit = int.parse(query['limit'] ?? '200').clamp(1, 500);
-        return _reply(request, {'entries': await media(offset, limit)});
+        return _reply(request, {'entries': await media(kind, offset, limit)});
       case 'GET /v1/thumbnail':
         final size = int.parse(query['size'] ?? '256').clamp(64, 2048);
         final file = await tree.resolve(query['path'] ?? '');
@@ -267,6 +301,9 @@ class PhoneServer {
       commitment,
       randomToken(),
     );
+    request._revealTimer = Timer(revealWindow, () {
+      if (identical(pairingRequest, request)) pairingRequest = null;
+    });
     pairingRequest = request;
     return {'session': request.id, 'nonce': request._phoneNonce};
   }
@@ -280,6 +317,7 @@ class PhoneServer {
       closePairing();
       throw const FriendlyException('Pairing failed. Try again.', status: 403);
     }
+    request._revealTimer?.cancel();
     request.code = pairingCode(
       phoneFingerprint: identity.fingerprint,
       pcNonce: nonce,

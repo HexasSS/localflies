@@ -67,6 +67,14 @@ class RemoteEntry {
   };
 }
 
+enum MediaKind { all, photos, videos }
+
+/// The phone could not be reached, or something else answered in its place.
+/// Trying again, possibly at a new address, can help.
+class ConnectionLostException extends FriendlyException {
+  const ConnectionLostException(super.message);
+}
+
 /// An error whose message can be shown to the person as it is.
 class FriendlyException implements Exception {
   const FriendlyException(this.message, {this.status});
