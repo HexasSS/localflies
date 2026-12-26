@@ -87,7 +87,7 @@ class BackupState extends ChangeNotifier {
   /// from the backup folder.
   Future<Set<String>> findCopies(List<RemoteEntry> files) async {
     final folder = this.folder;
-    final phone = _pc.client?.phone.fingerprint;
+    final phone = pc.client?.phone.fingerprint;
     if (folder == null || phone == null || phone != _phoneId) return const {};
     final known = files.where(_history.contains).toList();
     final found = <String>{};
