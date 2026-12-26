@@ -98,12 +98,13 @@ class _CleanViewState extends State<CleanView> {
     final request = ++_request;
     final group = _group;
     final filter = _filter;
+    final kind = _kind;
     setState(() => _error = null);
     try {
       final (totals, list, trash) = await widget.state.ask(
         (client) async => (
           await client.cleanTotals(filter),
-          await client.cleanFiles(group, filter),
+          await client.cleanFiles(group, filter, kind),
           await client.listTrash(),
         ),
       );
@@ -327,7 +328,11 @@ class _CleanViewState extends State<CleanView> {
                   selected: _kind == kind,
                   onSelected: (_) {
                     widget.selection.clear();
-                    setState(() => _kind = kind);
+                    setState(() {
+                      _kind = kind;
+                      _list = null;
+                    });
+                    _load();
                   },
                 ),
             if (files.isNotEmpty)

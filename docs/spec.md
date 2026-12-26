@@ -99,7 +99,8 @@ address. Answers to that question are not trusted.
    so they go to the trash and can be restored.
 3. The PC says that the trash takes space until it is emptied, how much that
    is, and leads there.
-4. WhatsApp's chats and backups are never suggested, not even as large files.
+4. WhatsApp's chats and backups are never suggested, not even as large files or when a backup was copied elsewhere.
+   Neither are hidden files, such as those that keep a folder out of the gallery.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.

@@ -128,6 +128,9 @@ void main() {
         'Android/media/com.whatsapp.w4b/WhatsApp Business/Databases/a.crypt14',
         'WhatsApp/Databases/msgstore.db.crypt14',
         'WhatsApp Business/Backups/a.zip',
+        'Documents/Old phone/WhatsApp/Databases/msgstore.db.crypt14',
+        'Download/msgstore-2026-01-01.1.db.crypt15',
+        'Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/Sent/.nomedia',
       ]) {
         expect(groups(path, megabytes: 900), isEmpty, reason: path);
       }
@@ -138,6 +141,9 @@ void main() {
       expect(groups('DCIM/Screen Recordings/a.mp4', megabytes: 60), {
         CleanGroup.screenshots,
         CleanGroup.large,
+      });
+      expect(groups('Movies/screen-20260101-120000.mp4'), {
+        CleanGroup.screenshots,
       });
       expect(groups('Documents/screenshots.pdf'), isEmpty);
       expect(groups('Download/a.pdf'), {CleanGroup.downloads});
@@ -272,6 +278,12 @@ void main() {
       await scan();
       expect(await names(CleanGroup.downloads), ['other.pdf', 'old.pdf']);
       expect(await names(CleanGroup.installers), ['app.apk']);
+      final photos = await client.cleanFiles(
+        CleanGroup.downloads,
+        any,
+        FileKind.photo,
+      );
+      expect((photos.files.length, photos.total.files), (0, 0));
       final totals = await client.cleanTotals(any);
       expect(totals.keys, CleanGroup.values);
       final downloads = totals[CleanGroup.downloads]!;

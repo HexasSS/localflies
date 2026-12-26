@@ -9,6 +9,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/cleaning.dart';
 import '../core/connection_retry.dart';
 import '../core/models.dart';
 import 'browser.dart';
@@ -241,7 +242,9 @@ Future<List<String>> trashSelected(
     title: 'Delete ${_what(items)}?',
     message:
         'What you delete goes to the trash on your phone, where you can '
-        'restore it. It keeps using space until you delete it from the trash.',
+        'restore it. It keeps using space until you delete it from the trash.'
+        '${items.any((item) => isWhatsAppMedia(item.path)) ? '\n\nThis includes '
+                  'WhatsApp media, which may no longer open in your chats.' : ''}',
     action: 'Move to trash',
   );
   if (!confirmed || !context.mounted) return const [];

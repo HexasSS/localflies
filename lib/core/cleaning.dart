@@ -54,7 +54,17 @@ class CleanList {
   Map<String, dynamic> toJson() => {'files': files, 'total': total};
 }
 
-final _screenshot = RegExp(r'screen[ _-]?(shot|record)', caseSensitive: false);
+/// Also the names that Android's own recorder gives: screen-20261226-101500.mp4.
+final _screenshot = RegExp(
+  r'screen([ _-]?(shot|record)|-\d{8}-)',
+  caseSensitive: false,
+);
+
+/// A copy of WhatsApp's chats, wherever the person put it.
+final _chatBackup = RegExp(
+  r'^msgstore|\.crypt\d*$|^chatstorage\.sqlite',
+  caseSensitive: false,
+);
 
 /// WhatsApp's own folders now, and where older versions kept them.
 final _whatsapp = RegExp(
@@ -64,8 +74,18 @@ final _whatsappMedia = RegExp(
   r'^(android/media/com\.whatsapp[^/]*/)?whatsapp( business)?/media(/|$)',
 );
 
+/// Deleting this may leave a gap in a chat.
+bool isWhatsAppMedia(String path) => _whatsappMedia.hasMatch(
+  path.substring(path.indexOf('/') + 1).toLowerCase(),
+);
+
 /// The groups a scanned file belongs to, before any [CleanFilter].
 Set<CleanGroup> cleanGroupsOf(RemoteEntry file, FileKind kind) {
+  // Hidden files are for apps. Without its ".nomedia" file, a folder that is
+  // meant to stay private shows up in the gallery.
+  if (file.name.startsWith('.') || _chatBackup.hasMatch(file.name)) {
+    return const {};
+  }
   // Without the storage's name in front.
   final path = file.path.substring(file.path.indexOf('/') + 1);
   final folders = path.toLowerCase().split('/')..removeLast();

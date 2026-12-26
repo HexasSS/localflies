@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
+
 import 'cleaning.dart';
 import 'identity.dart';
 import 'models.dart';
@@ -315,8 +317,9 @@ class PhoneServer {
         final name = query['kind'];
         final kind = FileKind.values.asNameMap()[name];
         if (name != null && kind == null) throw const FormatException();
-        final files = await _unchanged(_scanned().largest(kind));
-        return _reply(request, {'entries': files});
+        return _reply(request, {
+          'entries': await _current(_scanned().largest(kind)),
+        });
       case 'GET /v1/storage/clean':
         final filter = CleanFilter.fromQuery(query);
         final result = _scanned();
@@ -326,8 +329,23 @@ class PhoneServer {
         });
       case 'GET /v1/storage/clean/files':
         final group = _choice(CleanGroup.values, query['group']);
-        final files = _scanned().clean(group, CleanFilter.fromQuery(query));
-        final shown = await _unchanged(files.take(CleanList.most).toList());
+        final kind = query['kind'] == null
+            ? null
+            : _choice(FileKind.values, query['kind']);
+        final files = [
+          for (final file in _scanned().clean(
+            group,
+            CleanFilter.fromQuery(query),
+          ))
+            if (kind == null || FileKind.of(file) == kind) file,
+        ];
+        final shown = <RemoteEntry>[];
+        // Files that other apps removed must not take the place of others.
+        for (final some in files.slices(CleanList.most)) {
+          shown.addAll(await _unchanged(some));
+          if (shown.length >= CleanList.most) break;
+        }
+        if (shown.length > CleanList.most) shown.length = CleanList.most;
         return _reply(request, CleanList(shown, _total(files)).toJson());
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
@@ -347,23 +365,35 @@ class PhoneServer {
 
   /// Leaves out scanned files that other apps have removed or changed since.
   Future<List<RemoteEntry>> _unchanged(List<RemoteEntry> files) async {
-    final checked = await Future.wait([
+    final scanned = {for (final file in files) file.path: file.version};
+    return [
+      for (final file in await _current(files))
+        if (file.version == scanned[file.path]) file,
+    ];
+  }
+
+  /// Scanned files that are still there, with their size and date of now.
+  Future<List<RemoteEntry>> _current(List<RemoteEntry> files) async {
+    final found = await Future.wait([
       for (final file in files)
         () async {
           try {
             final stat = await FileStat.stat(await tree.resolve(file.path));
-            return stat.type == FileSystemEntityType.file &&
-                stat.size == file.size &&
-                stat.modified == file.modified;
+            if (stat.type != FileSystemEntityType.file) return null;
+            return RemoteEntry(
+              path: file.path,
+              isFolder: false,
+              size: stat.size,
+              modified: stat.modified,
+              taken: file.taken,
+              isVideo: file.isVideo,
+            );
           } on FriendlyException {
-            return false;
+            return null;
           }
         }(),
     ]);
-    return [
-      for (final (index, file) in files.indexed)
-        if (checked[index]) file,
-    ];
+    return found.nonNulls.toList();
   }
 
   void _index(List<String> paths) {

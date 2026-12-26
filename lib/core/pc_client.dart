@@ -504,15 +504,19 @@ class PcClient {
     };
   }
 
-  Future<CleanList> cleanFiles(CleanGroup group, CleanFilter filter) async =>
-      CleanList.fromJson(
-        await _client.json(
-          'GET',
-          '/v1/storage/clean/files',
-          query: {'group': group.name, ...filter.toQuery()},
-          headers: _auth,
-        ),
-      );
+  /// The files of one group, or only those of one [kind].
+  Future<CleanList> cleanFiles(
+    CleanGroup group,
+    CleanFilter filter, [
+    FileKind? kind,
+  ]) async => CleanList.fromJson(
+    await _client.json(
+      'GET',
+      '/v1/storage/clean/files',
+      query: {'group': group.name, 'kind': ?kind?.name, ...filter.toQuery()},
+      headers: _auth,
+    ),
+  );
 
   Future<List<RemoteEntry>> largestFiles([FileKind? kind]) =>
       _entries('/v1/storage/largest', {if (kind != null) 'kind': kind.name});

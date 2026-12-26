@@ -75,7 +75,11 @@ class _Phone extends PcClient {
   }
 
   @override
-  Future<CleanList> cleanFiles(CleanGroup group, CleanFilter filter) async {
+  Future<CleanList> cleanFiles(
+    CleanGroup group,
+    CleanFilter filter, [
+    FileKind? kind,
+  ]) async {
     asked.add('${group.name} ${filter.megabytes} ${filter.days}');
     final found = files[group] ?? [];
     return CleanList(found, FolderTotal(files: found.length));
