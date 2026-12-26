@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +11,24 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/models.dart';
 import '../core/video_relay.dart';
 import 'pc_state.dart';
+
+Future<void>? _library;
+
+/// Loads the video library away from the UI thread. It is very large, and the
+/// first time Windows also scans it, which would stop the window from
+/// responding. Loaded once, it is ready for the player.
+Future<void> loadVideoLibrary() => _library ??= _loadVideoLibrary();
+
+Future<void> _loadVideoLibrary() async {
+  if (!Platform.isWindows) return;
+  try {
+    await Isolate.run(() {
+      DynamicLibrary.open('libmpv-2.dll');
+    });
+  } catch (_) {
+    // The player then loads it, and reports what is wrong.
+  }
+}
 
 /// Plays a video that stays on the phone.
 class VideoView extends StatefulWidget {
@@ -25,22 +46,33 @@ class _VideoViewState extends State<VideoView> {
   Player? _player;
   VideoController? _controller;
   StreamSubscription<String>? _errors;
+  Timer? _failure;
   String? _error;
+
+  /// Takes the keys, so that Space plays and pauses as soon as a video opens.
+  final _focus = FocusNode();
 
   @override
   void initState() {
     super.initState();
+    // Asked for, because autofocus loses to the viewer around this.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
     _start();
   }
 
   @override
   void dispose() {
     _stop();
+    _focus.dispose();
     super.dispose();
   }
 
   void _stop() {
     _errors?.cancel();
+    _failure?.cancel();
+    _failure = null;
     final player = _player;
     final relay = _relay;
     _player = null;
@@ -62,14 +94,20 @@ class _VideoViewState extends State<VideoView> {
       );
       if (!mounted) return unawaited(relay.close());
       _relay = relay;
+      await loadVideoLibrary();
+      if (!mounted) return;
       MediaKit.ensureInitialized();
       final player = _player = Player();
       _controller = VideoController(player);
+      // mpv also reports problems that do not stop the video, such as a missing
+      // sound device, and can do so before it knows the length. So only a video
+      // that still has none a while later counts as failed.
       _errors = player.stream.error.listen((_) {
-        // Also reports small problems while the video plays fine.
-        if (mounted && player.state.duration == Duration.zero) {
-          setState(() => _error = 'This video cannot be played.');
-        }
+        _failure ??= Timer(const Duration(seconds: 8), () {
+          if (mounted && player.state.duration == Duration.zero) {
+            setState(() => _error = 'This video cannot be played.');
+          }
+        });
       });
       setState(() {});
       await player.open(Media('${relay.url}'));
@@ -88,7 +126,15 @@ class _VideoViewState extends State<VideoView> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.space): () =>
+          _player?.playOrPause(),
+    },
+    child: Focus(focusNode: _focus, child: _content()),
+  );
+
+  Widget _content() {
     if (_error case final error?) {
       return Center(
         child: Column(
@@ -106,25 +152,17 @@ class _VideoViewState extends State<VideoView> {
     if (player == null || controller == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.space): player.playOrPause,
-      },
-      child: Focus(
-        autofocus: true,
-        child: Column(
-          children: [
-            Expanded(
-              child: GestureDetector(
-                onTap: player.playOrPause,
-                child: Video(controller: controller, controls: NoVideoControls),
-              ),
-            ),
-            // The arrow keys stay with the viewer, to change the video.
-            ExcludeFocus(child: _Controls(player)),
-          ],
+    return Column(
+      children: [
+        Expanded(
+          child: GestureDetector(
+            onTap: player.playOrPause,
+            child: Video(controller: controller, controls: NoVideoControls),
+          ),
         ),
-      ),
+        // The arrow keys stay with the viewer, to change the video.
+        ExcludeFocus(child: _Controls(player)),
+      ],
     );
   }
 }
