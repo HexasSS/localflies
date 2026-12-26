@@ -130,6 +130,16 @@ void main() {
     expect(find.text('Trip'), findsOneWidget);
   });
 
+  testWidgets('says when a chosen folder has nothing', (tester) async {
+    await open(tester, BackupStatus.upToDate);
+    backup
+      ..missing = const [BackupAlbum(id: 'x', path: 'S/Trip')]
+      ..notifyListeners();
+    await tester.pump();
+    expect(find.text('Nothing found in Trip'), findsOneWidget);
+    expect(find.textContaining('Up to date'), findsNothing);
+  });
+
   testWidgets('a chosen folder that is gone still shows', (tester) async {
     await open(tester, BackupStatus.upToDate);
     await backup.chooseAlbums(const [BackupAlbum(id: 'x', path: 'S/Gone')]);

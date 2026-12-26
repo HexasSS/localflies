@@ -151,6 +151,9 @@ class PhotoBackup {
   String current = '';
   final failed = <String, BackupFailure>{};
 
+  /// Those of [albums] in which the phone has nothing. Null until it is known.
+  Set<String>? missing;
+
   /// The paths on the phone of what this round put in the backup.
   final done = <String>{};
 
@@ -213,6 +216,12 @@ class PhotoBackup {
     final folders = <String, Set<String>?>{};
     for (final album in albums ?? const {null}) {
       await _findNewIn(album, full, found, folders);
+    }
+    if (albums case final albums? when full) {
+      final there = await _connection.run(
+        (client) => client.albums(MediaKind.all),
+      );
+      missing = albums.difference({for (final album in there) album.id});
     }
     return found.values.toList();
   }

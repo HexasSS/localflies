@@ -28,6 +28,9 @@ void main() {
   late BackupHistory history;
   var listed = 0;
 
+  /// Deleted on the phone, but still in its photo index.
+  final gone = <String>{};
+
   Future<File> photo(String path, String content, [DateTime? date]) async {
     final file = File(p.join(shared.path, path));
     await file.parent.create(recursive: true);
@@ -79,12 +82,29 @@ void main() {
     pc = await Directory(p.join(temp.path, 'pc')).create();
     history = BackupHistory();
     listed = 0;
+    gone.clear();
     final tree = SharedTree({'S': shared.path});
     server = PhoneServer(
       identity: Identity.generate(),
       deviceName: 'Phone',
       tree: tree,
-      albums: (_) async => [],
+      albums: (_) async {
+        final albums = <String, List<RemoteEntry>>{};
+        for (final entry in await scan(tree, shared.path)) {
+          (albums[p.posix.dirname(entry.path)] ??= []).add(entry);
+        }
+        return [
+          for (final MapEntry(key: path, value: files) in albums.entries)
+            Album(
+              id: path,
+              name: p.posix.basename(path),
+              count: files.length,
+              cover: gone.contains(files.first.path)
+                  ? const RemoteEntry(path: '', isFolder: false)
+                  : files.first,
+            ),
+        ];
+      },
       media: (filter, offset, limit) async {
         listed++;
         final all = (await scan(tree, shared.path)).where(
@@ -92,7 +112,12 @@ void main() {
               filter.album == null ||
               p.posix.dirname(entry.path) == filter.album,
         );
-        return all.skip(offset).take(limit).toList();
+        return [
+          for (final entry in all.skip(offset).take(limit))
+            gone.contains(entry.path)
+                ? const RemoteEntry(path: '', isFolder: false)
+                : entry,
+        ];
       },
       thumbnail: (_, _) async => Uint8List(0),
     );
@@ -487,6 +512,76 @@ void main() {
       expect(await copies(), hasLength(3));
     });
 
+    test('names a chosen folder that was renamed on the phone', () async {
+      await photo('Pictures/Trip/a.jpg', 'one');
+      await photo('DCIM/Camera/b.jpg', 'two');
+      const albums = [
+        BackupAlbum(id: 'S/DCIM/Camera', path: 'S/DCIM/Camera'),
+        BackupAlbum(id: 'S/Pictures/Trip', path: 'S/Pictures/Trip'),
+      ];
+      await state.usePhone(phone);
+      await state.backup.setUp(pc.path, onlyNew: false, albums: albums);
+      await settled();
+      expect(state.backup.missing, isEmpty);
+      await Directory(p.join(shared.path, 'Pictures', 'Trip'))
+          .rename(p.join(shared.path, 'Pictures', 'Bali'));
+      await state.backup.runNow();
+      expect(state.backup.missing.single.name, 'Trip');
+      // A quick look does not take that back.
+      await state.backup.look();
+      expect(state.backup.missing, hasLength(1));
+      await state.backup.chooseAlbums([albums.first]);
+      await settled();
+      expect(state.backup.missing, isEmpty);
+    });
+
+    test('goes on with the old choices when saving fails', () async {
+      await photo('DCIM/Camera/a.jpg', 'one');
+      const camera = BackupAlbum(id: 'S/DCIM/Camera', path: 'S/DCIM/Camera');
+      await state.usePhone(phone);
+      final store = _Store();
+      final backup = BackupState(state, store);
+      await backup.setUp(pc.path, onlyNew: false, albums: [camera]);
+      await backup.look();
+      final other = await Directory(p.join(temp.path, 'other')).create();
+
+      store.isFull = true;
+      for (final change in [
+        () => backup.chooseAlbums(null),
+        () => backup.setUp(other.path, onlyNew: true),
+        backup.turnOn,
+      ]) {
+        await expectLater(change(), throwsA(isA<FileSystemException>()));
+        expect(backup.isOn, isTrue);
+        expect(backup.albums, [camera]);
+        expect(backup.folder, pc.path);
+        expect(backup.since, isNull);
+        expect(backup.count, 1);
+        // It is running again without a restart.
+        expect(backup.running, isNotNull);
+        await backup.look();
+      }
+      await photo('DCIM/Camera/b.jpg', 'two');
+      await backup.look();
+      expect(await copies(), hasLength(2));
+      expect(await other.list().isEmpty, isTrue);
+
+      await backup.turnOff().catchError((Object _) {});
+      await expectLater(backup.turnOn(), throwsA(isA<FileSystemException>()));
+      expect(backup.isOn, isFalse);
+      expect(backup.running, isNull);
+      backup.dispose();
+    });
+
+    test('an album whose cover was deleted keeps its place', () async {
+      await photo('DCIM/Camera/a.jpg', 'one');
+      await photo('DCIM/Camera/deleted.jpg', 'two', DateTime(2026, 2));
+      gone.add('S/DCIM/Camera/deleted.jpg');
+      await state.usePhone(phone);
+      final albums = await state.backup.phoneAlbums();
+      expect(albums.single.cover.path, 'S/DCIM/Camera/a.jpg');
+    });
+
     test('choosing folders does not turn the backup on', () async {
       await photo('DCIM/Camera/a.jpg', 'one');
       await state.usePhone(phone);
@@ -581,7 +676,11 @@ class _Store extends JsonStore {
   _Store() : super('unused', 'unused.json');
 
   Map<String, dynamic> saved = const {};
+  bool isFull = false;
 
   @override
-  Future<void> write(Map<String, dynamic> value) async => saved = value;
+  Future<void> write(Map<String, dynamic> value) async {
+    if (isFull) throw const FileSystemException('Full');
+    saved = value;
+  }
 }

@@ -45,7 +45,14 @@ class BackupView extends StatelessWidget {
   Future<void> _chooseAlbums(BuildContext context) async {
     final choice = await pickAlbums(context, backup, backup.albums);
     if (choice == null || !context.mounted) return;
-    await _try(context, () => backup.chooseAlbums(choice.albums));
+    await _try(
+      context,
+      () => withProgress(
+        context,
+        'Saving',
+        () => backup.chooseAlbums(choice.albums),
+      ),
+    );
   }
 
   Future<void> _switch(BuildContext context, bool on) async {
@@ -166,8 +173,10 @@ class BackupView extends StatelessWidget {
   );
 }
 
-String _albumNames(List<BackupAlbum>? albums) {
-  if (albums == null) return 'All folders with photos or videos';
+String _albumNames(List<BackupAlbum>? albums) =>
+    albums == null ? 'All folders with photos or videos' : _names(albums);
+
+String _names(List<BackupAlbum> albums) {
   final names = albums.take(3).map((album) => album.name).join(', ');
   final more = albums.length - 3;
   return more > 0 ? '$names and $more more' : names;
@@ -213,9 +222,11 @@ class _Status extends StatelessWidget {
       ),
       BackupStatus.blocked => (Icons.error_outline, backup.problem!),
       BackupStatus.upToDate => (
-        backup.failed.isEmpty ? Icons.check_circle : Icons.error_outline,
+        backup.failed.isEmpty && backup.missing.isEmpty
+            ? Icons.check_circle
+            : Icons.error_outline,
         backup.failed.isEmpty
-            ? 'Up to date. Last checked '
+            ? '${backup.missing.isEmpty ? 'Up to date. ' : ''}Last checked '
                   '${_dayAndTime(context, backup.lastFinished!)}.'
             : '${countOf(backup.failed.length, 'file')} could not be copied. '
                   'The backup tries again by itself.',
@@ -231,6 +242,16 @@ class _Status extends StatelessWidget {
           title: Text(text),
           subtitle: Text('${countOf(backup.count, 'file')} backed up'),
         ),
+        if (backup.missing.isNotEmpty)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_off_outlined),
+            title: Text('Nothing found in ${_names(backup.missing)}'),
+            subtitle: const Text(
+              'It is empty, or was renamed, moved or deleted on the phone. If '
+              'it has another name or place now, choose it again.',
+            ),
+          ),
         if (isRunning && total != null && total > 0)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),

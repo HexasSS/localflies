@@ -19,13 +19,13 @@ Future<AlbumChoice?> pickAlbums(
   List<BackupAlbum>? chosen,
 ) => showDialog<AlbumChoice>(
   context: context,
-  builder: (context) => _AlbumPicker(state: backup.pc, chosen: chosen),
+  builder: (context) => _AlbumPicker(backup: backup, chosen: chosen),
 );
 
 class _AlbumPicker extends StatefulWidget {
-  const _AlbumPicker({required this.state, required this.chosen});
+  const _AlbumPicker({required this.backup, required this.chosen});
 
-  final PcState state;
+  final BackupState backup;
   final List<BackupAlbum>? chosen;
 
   @override
@@ -49,17 +49,8 @@ class _AlbumPickerState extends State<_AlbumPicker> {
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final albums = await widget.state.ask(
-        (client) => client.albums(MediaKind.all),
-      );
-      if (!mounted) return;
-      setState(() {
-        _albums = [
-          for (final album in albums)
-            // The photos of others are outside the shared storage.
-            if (album.cover.path.isNotEmpty) album,
-        ];
-      });
+      final albums = await widget.backup.phoneAlbums();
+      if (mounted) setState(() => _albums = albums);
     } catch (error) {
       if (mounted) setState(() => _error = explain(error));
     }
@@ -88,6 +79,10 @@ class _AlbumPickerState extends State<_AlbumPicker> {
         subtitle: Text(details, overflow: TextOverflow.ellipsis),
       );
 
+  /// Null when the album is outside the shared storage.
+  BackupAlbum? _place(Album album) =>
+      album.cover.path.isEmpty ? _chosen[album.id] : BackupAlbum.of(album);
+
   Widget _list(List<Album> albums) {
     final there = {for (final album in albums) album.id};
     // Chosen before, but moved, renamed or emptied since.
@@ -98,11 +93,12 @@ class _AlbumPickerState extends State<_AlbumPicker> {
     return ListView(
       children: [
         for (final album in albums)
-          _tile(
-            BackupAlbum.of(album),
-            '${countOf(album.count, 'file')}, ${BackupAlbum.of(album).path}',
-            Thumbnail(state: widget.state, entry: album.cover),
-          ),
+          if (_place(album) case final place?)
+            _tile(
+              place,
+              '${countOf(album.count, 'file')}, ${place.path}',
+              Thumbnail(state: widget.backup.pc, entry: album.cover),
+            ),
         for (final album in gone)
           _tile(
             album,

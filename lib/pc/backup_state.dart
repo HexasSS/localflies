@@ -66,6 +66,10 @@ class BackupState extends ChangeNotifier {
   Map<String, BackupFailure> failed = const {};
   var _history = BackupHistory();
 
+  /// Chosen phone folders in which the last full look found nothing. They may
+  /// be empty, or have another name or place now.
+  List<BackupAlbum> missing = const [];
+
   /// What was on the phone when a backup of only new photos was set up. Dates
   /// cannot tell, because clocks differ and photos arrive with old dates.
   var _ignored = BackupHistory();
@@ -143,43 +147,97 @@ class BackupState extends ChangeNotifier {
             ),
           )
         : BackupHistory();
-    await _stop();
-    _ignored = ignored;
-    if (folder != this.folder) {
-      if (this.folder case final old?) await PhotoBackup.removeUnfinished(old);
-      _history = BackupHistory();
-      lastFinished = null;
-    }
-    this.folder = folder;
-    this.albums = albums;
-    since = onlyNew ? DateTime.now() : null;
-    await turnOn();
+    final old = this.folder;
+    await _change(() {
+      _ignored = ignored;
+      if (folder != old) {
+        _history = BackupHistory();
+        lastFinished = null;
+      }
+      this.folder = folder;
+      this.albums = albums;
+      since = onlyNew ? DateTime.now() : null;
+      _turnOn();
+    });
+    if (old != null && old != folder) await PhotoBackup.removeUnfinished(old);
   }
 
   /// Backs up other phone folders from now on, or all with null. What is in the
   /// backup already stays there.
-  Future<void> chooseAlbums(List<BackupAlbum>? albums) async {
-    this.albums = albums;
-    _nextFull = DateTime(0);
-    failed = const {};
-    final stopped = _stop();
-    await _save();
-    await stopped;
-    // The stopped round has left its own marks.
-    _nextFull = DateTime(0);
-    failed = const {};
-    _schedule();
-  }
+  Future<void> chooseAlbums(List<BackupAlbum>? albums) =>
+      _change(() => this.albums = albums);
 
   /// Continues with the choices made before, for the phone that is paired now.
-  Future<void> turnOn() async {
-    await _stop();
+  Future<void> turnOn() => _change(_turnOn);
+
+  void _turnOn() {
     isOn = true;
     _phoneId = pc.client?.phone.fingerprint;
-    _nextFull = DateTime(0);
-    failed = const {};
-    await _save();
-    _schedule();
+  }
+
+  /// Changes settings between two rounds. If they cannot be saved, the backup
+  /// goes on with the old ones.
+  Future<void> _change(void Function() apply) async {
+    await _stop();
+    final before = (
+      isOn: isOn,
+      phoneId: _phoneId,
+      folder: folder,
+      albums: albums,
+      since: since,
+      lastFinished: lastFinished,
+      history: _history,
+      ignored: _ignored,
+    );
+    apply();
+    try {
+      await _save();
+    } catch (_) {
+      isOn = before.isOn;
+      _phoneId = before.phoneId;
+      folder = before.folder;
+      albums = before.albums;
+      since = before.since;
+      lastFinished = before.lastFinished;
+      _history = before.history;
+      _ignored = before.ignored;
+      rethrow;
+    } finally {
+      _nextFull = DateTime(0);
+      failed = const {};
+      missing = const [];
+      _schedule();
+      notifyListeners();
+    }
+  }
+
+  /// The phone's albums. When a cover was just deleted, another photo takes its
+  /// place. A cover without a path is left for albums that are not shared.
+  Future<List<Album>> phoneAlbums() async {
+    final albums = await pc.ask((client) => client.albums(MediaKind.all));
+    return Future.wait([
+      for (final album in albums)
+        if (album.cover.path.isNotEmpty)
+          Future.value(album)
+        else
+          _withOtherCover(album),
+    ]);
+  }
+
+  Future<Album> _withOtherCover(Album album) async {
+    final files = await pc.ask(
+      (client) => client.media(MediaFilter(album: album.id)),
+    );
+    for (final file in files) {
+      if (file.path.isEmpty) continue;
+      return Album(
+        id: album.id,
+        name: album.name,
+        count: album.count,
+        cover: file,
+      );
+    }
+    return album;
   }
 
   Future<void> turnOff() async {
@@ -283,6 +341,12 @@ class BackupState extends ChangeNotifier {
       problem = explain(error);
     } finally {
       _running = null;
+      if (backup.missing case final ids?) {
+        missing = [
+          for (final album in albums ?? const <BackupAlbum>[])
+            if (ids.contains(album.id)) album,
+        ];
+      }
       if (isOn) {
         failed = {
           for (final MapEntry(key: path, :value) in failed.entries)

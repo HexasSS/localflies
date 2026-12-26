@@ -125,7 +125,8 @@ address. Answers to that question are not trusted.
    The person also chooses the phone folders: all, also ones that are new later,
    or only some. Changing this removes nothing from the backup. A folder that is
    chosen later brings its photos too, with "only new" those that came after the
-   backup was set up.
+   backup was set up. When a full look finds nothing in a chosen folder, the
+   page names it, because it may have been renamed or moved.
 2. The PC does the work: it looks for new photos every two minutes. That needs
    the PC app open, sharing on, and the same network. The Backup page says so,
    and says what it is waiting for. Usually it looks at the newest photos of the
