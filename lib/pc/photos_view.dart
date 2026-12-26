@@ -61,11 +61,13 @@ class _PhotosViewState extends State<PhotosView> {
   void initState() {
     super.initState();
     _scroll.addListener(_fillWindow);
+    widget.state.changes.addListener(_refresh);
     _loadMore();
   }
 
   @override
   void dispose() {
+    widget.state.changes.removeListener(_refresh);
     _scroll.dispose();
     super.dispose();
   }
@@ -82,6 +84,52 @@ class _PhotosViewState extends State<PhotosView> {
     await _loadMore();
   }
 
+  /// Loads what is shown again after a change. The old grid stays until the new
+  /// one is complete, so the scroll position does too.
+  Future<void> _refresh() async {
+    final generation = ++_generation;
+    final filter = _filter;
+    final wanted = _offset > _pageSize ? _offset : _pageSize;
+    _loading = true;
+    final entries = <RemoteEntry>[];
+    var complete = false;
+    String? error;
+    try {
+      while (!complete && entries.length < wanted) {
+        final page = await widget.state.ask(
+          (client) =>
+              client.media(filter, offset: entries.length, limit: _pageSize),
+        );
+        if (!mounted || generation != _generation) return;
+        entries.addAll(page);
+        complete = page.length < _pageSize;
+      }
+    } catch (problem) {
+      if (!mounted || generation != _generation) return;
+      error = explain(problem);
+      entries.clear();
+    }
+    setState(() {
+      _days.clear();
+      _seen.clear();
+      _offset = entries.length;
+      _complete = complete;
+      _error = error;
+      _loading = false;
+      _add(entries);
+    });
+  }
+
+  void _add(List<RemoteEntry> page) {
+    for (final entry in page) {
+      // A new photo shifts the pages, so an entry can arrive twice.
+      if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
+      final taken = entry.taken ?? entry.modified ?? DateTime(1970);
+      final day = DateTime(taken.year, taken.month, taken.day);
+      (_days[day] ??= []).add(entry);
+    }
+  }
+
   Future<void> _loadMore() async {
     if (_loading || _complete) return;
     final generation = _generation;
@@ -96,13 +144,7 @@ class _PhotosViewState extends State<PhotosView> {
       if (!mounted || generation != _generation) return;
       _offset += page.length;
       _complete = page.length < _pageSize;
-      for (final entry in page) {
-        // A new photo shifts the pages, so an entry can arrive twice.
-        if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
-        final taken = entry.taken ?? entry.modified ?? DateTime(1970);
-        final day = DateTime(taken.year, taken.month, taken.day);
-        (_days[day] ??= []).add(entry);
-      }
+      _add(page);
     } catch (error) {
       if (generation == _generation) _error = explain(error);
     } finally {

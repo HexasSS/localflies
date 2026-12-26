@@ -13,21 +13,6 @@ import 'package:path/path.dart' as p;
 Future<void> main(List<String> arguments) async {
   final folder = Directory(arguments.single).absolute.path;
   final tree = SharedTree({'Internal storage': folder});
-  final media = <RemoteEntry>[];
-  await for (final item in Directory(folder).list(recursive: true)) {
-    if (item is! File) continue;
-    final stat = await item.stat();
-    final entry = RemoteEntry(
-      path: tree.toRemote(item.path)!,
-      isFolder: false,
-      size: stat.size,
-      modified: stat.modified,
-      taken: stat.modified,
-    );
-    if (entry.isPicture || entry.isMovie) media.add(entry);
-  }
-  media.sort((a, b) => b.taken!.compareTo(a.taken!));
-
   late final PhoneServer server;
   server = PhoneServer(
     identity: Identity.generate(),
@@ -35,7 +20,7 @@ Future<void> main(List<String> arguments) async {
     tree: tree,
     media: (filter, offset, limit) async {
       final from = filter.from;
-      final found = media.where((entry) {
+      final found = (await scan(tree, folder)).where((entry) {
         if (filter.kind == MediaKind.photos && entry.isMovie) return false;
         if (filter.kind == MediaKind.videos && !entry.isMovie) return false;
         if (filter.album != null && p.dirname(entry.path) != filter.album) {
@@ -49,7 +34,7 @@ Future<void> main(List<String> arguments) async {
     },
     albums: (kind) async {
       final albums = <String, List<RemoteEntry>>{};
-      for (final entry in media) {
+      for (final entry in await scan(tree, folder)) {
         if (kind == MediaKind.photos && entry.isMovie) continue;
         if (kind == MediaKind.videos && !entry.isMovie) continue;
         (albums[p.dirname(entry.path)] ??= []).add(entry);
@@ -82,4 +67,22 @@ Future<void> main(List<String> arguments) async {
     if (!server.isPairingOpen) server.openPairing();
   });
   stdout.writeln('Sharing $folder on 127.0.0.1:${server.port}');
+}
+
+/// Read again for every question, so that changes from the PC show.
+Future<List<RemoteEntry>> scan(SharedTree tree, String folder) async {
+  final media = <RemoteEntry>[];
+  await for (final item in Directory(folder).list(recursive: true)) {
+    if (item is! File || item.path.contains(trashFolder)) continue;
+    final stat = await item.stat();
+    final entry = RemoteEntry(
+      path: tree.toRemote(item.path)!,
+      isFolder: false,
+      size: stat.size,
+      modified: stat.modified,
+      taken: stat.modified,
+    );
+    if (entry.isPicture || entry.isMovie) media.add(entry);
+  }
+  return media..sort((a, b) => b.taken!.compareTo(a.taken!));
 }

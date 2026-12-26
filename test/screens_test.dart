@@ -1,0 +1,254 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/models.dart';
+import 'package:localfiles/core/pc_client.dart';
+import 'package:localfiles/core/store.dart';
+import 'package:localfiles/pc/browser.dart';
+import 'package:localfiles/pc/pc_state.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// The PC's screens for changing files, against a phone that only remembers
+/// what it was asked. The changes themselves are in changes_test.dart.
+class _Phone implements PcClient {
+  final folders = <String, List<RemoteEntry>>{
+    '': [const RemoteEntry(path: 'S', isFolder: true)],
+    'S': [
+      const RemoteEntry(path: 'S/Album', isFolder: true),
+      RemoteEntry(
+        path: 'S/a.txt',
+        isFolder: false,
+        size: 3,
+        modified: DateTime.fromMillisecondsSinceEpoch(1000),
+      ),
+      const RemoteEntry(path: 'S/b.txt', isFolder: false, size: 4),
+    ],
+    'S/Album': [],
+  };
+  var trashed = <TrashedItem>[
+    TrashedItem(
+      id: 'one',
+      original: 'S/old.txt',
+      trashed: DateTime(2026),
+      entry: const RemoteEntry(
+        path: 'S/.localfiles-trash/one/item/old.txt',
+        isFolder: false,
+        size: 2000,
+      ),
+      fileCount: 1,
+    ),
+  ];
+
+  /// Names that are taken where something moves or is renamed to.
+  final taken = <String>{};
+  final calls = <String>[];
+
+  @override
+  PairedPhone get phone => const PairedPhone(
+    fingerprint: 'f',
+    name: 'Phone',
+    token: 't',
+    host: '127.0.0.1',
+    port: 1,
+  );
+
+  @override
+  Future<List<RemoteEntry>> list(String path) async => folders[path]!;
+
+  @override
+  Future<List<RemoteEntry>> media(
+    MediaFilter filter, {
+    int offset = 0,
+    int limit = 200,
+  }) async => [];
+
+  @override
+  Future<List<ChangeResult>> move(
+    List<String> paths,
+    String folder, {
+    Clash clash = Clash.ask,
+  }) async {
+    calls.add('move ${paths.join(',')} to $folder, ${clash.name}');
+    return [
+      for (final path in paths)
+        ChangeResult(
+          path,
+          clash: clash == Clash.ask && taken.contains(path.split('/').last),
+        ),
+    ];
+  }
+
+  @override
+  Future<ChangeResult> rename(String path, String name) async {
+    calls.add('rename $path to $name');
+    return ChangeResult(path, clash: taken.contains(name));
+  }
+
+  @override
+  Future<List<ChangeResult>> trash(
+    List<String> paths, {
+    Map<String, String> versions = const {},
+  }) async {
+    calls.add('trash ${paths.join(',')} $versions');
+    folders['S']!.removeWhere((entry) => paths.contains(entry.path));
+    return [for (final path in paths) ChangeResult(path)];
+  }
+
+  @override
+  Future<String> createFolder(String parent, String name) async {
+    calls.add('folder $parent/$name');
+    return '$parent/$name';
+  }
+
+  @override
+  Future<List<TrashedItem>> listTrash() async => trashed;
+
+  @override
+  Future<List<ChangeResult>> restore(List<String> ids) async {
+    calls.add('restore ${ids.join(',')}');
+    return [for (final id in ids) ChangeResult(id, newPath: 'S/old (1).txt')];
+  }
+
+  @override
+  Future<List<ChangeResult>> deleteForever(List<String> ids) async {
+    calls.add('delete forever ${ids.join(',')}');
+    trashed = [];
+    return [for (final id in ids) ChangeResult(id)];
+  }
+
+  @override
+  Future<Uint8List> thumbnail(String path, int size) async =>
+      throw const FriendlyException('No preview.');
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  late _Phone phone;
+
+  Future<void> open(WidgetTester tester, String tab) async {
+    phone = _Phone();
+    final state = PcState(JsonStore('unused', 'unused.json'))..client = phone;
+    await tester.pumpWidget(MaterialApp(home: BrowserPage(state: state)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(tab));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> press(WidgetTester tester, String text) async {
+    await tester.tap(find.text(text).last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> select(WidgetTester tester, List<String> names) async {
+    for (final name in names) {
+      await tester.tap(find.bySemanticsLabel('Select $name'));
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> openStorage(WidgetTester tester) async {
+    await open(tester, 'Files');
+    await press(tester, 'S');
+  }
+
+  testWidgets('deleting asks first, and keeps files that changed', (
+    tester,
+  ) async {
+    await openStorage(tester);
+    await select(tester, ['a.txt']);
+    await press(tester, 'Delete');
+    await press(tester, 'Cancel');
+    expect(phone.calls, isEmpty);
+
+    await press(tester, 'Delete');
+    await press(tester, 'Move to trash');
+    expect(phone.calls, ['trash S/a.txt {S/a.txt: 3-1000}']);
+    expect(find.text('Moved to trash: 1 item'), findsOneWidget);
+    // The list reloaded.
+    expect(find.text('a.txt'), findsNothing);
+  });
+
+  testWidgets('a move asks about each taken name', (tester) async {
+    await openStorage(tester);
+    phone.taken.addAll(['a.txt', 'b.txt']);
+    await select(tester, ['a.txt', 'b.txt']);
+    await press(tester, 'Move');
+    await press(tester, 'S');
+    await press(tester, 'Album');
+    await press(tester, 'Move here');
+    await press(tester, 'Replace it');
+    await press(tester, 'Skip');
+    expect(phone.calls, [
+      'move S/a.txt,S/b.txt to S/Album, ask',
+      'move S/a.txt to S/Album, replace',
+    ]);
+    expect(find.text('Moved 1 item, 1 skipped'), findsOneWidget);
+  });
+
+  testWidgets('one answer can cover all taken names', (tester) async {
+    await openStorage(tester);
+    phone.taken.addAll(['a.txt', 'b.txt']);
+    await select(tester, ['a.txt', 'b.txt']);
+    await press(tester, 'Move');
+    await press(tester, 'S');
+    await press(tester, 'Album');
+    await press(tester, 'Move here');
+    await press(tester, 'Do the same for the rest');
+    await press(tester, 'Keep both');
+    expect(phone.calls.last, 'move S/a.txt,S/b.txt to S/Album, keepBoth');
+  });
+
+  testWidgets('a taken name asks for another one', (tester) async {
+    await openStorage(tester);
+    phone.taken.add('b.txt');
+    await select(tester, ['a.txt']);
+    await press(tester, 'Rename');
+    await tester.enterText(find.byType(TextField), 'b.txt');
+    await press(tester, 'Rename');
+    expect(
+      find.text('Something with that name is already there.'),
+      findsOneWidget,
+    );
+    await tester.enterText(find.byType(TextField), 'c.txt');
+    await press(tester, 'Rename');
+    expect(phone.calls, ['rename S/a.txt to b.txt', 'rename S/a.txt to c.txt']);
+  });
+
+  testWidgets('a new folder is made in the open folder', (tester) async {
+    await openStorage(tester);
+    await press(tester, 'New folder');
+    await tester.enterText(find.byType(TextField), 'Trip');
+    await press(tester, 'Create');
+    expect(phone.calls, ['folder S/Trip']);
+  });
+
+  testWidgets('emptying the trash needs a confirmation', (tester) async {
+    await open(tester, 'Trash');
+    expect(find.text('Trash: 1 item, 2.0 kB'), findsOneWidget);
+    await press(tester, 'Empty trash');
+    expect(find.textContaining('This cannot be undone.'), findsOneWidget);
+    await press(tester, 'Cancel');
+    expect(phone.calls, isEmpty);
+
+    await press(tester, 'Empty trash');
+    await press(tester, 'Delete forever');
+    expect(phone.calls, ['delete forever one']);
+    expect(find.text('The trash is empty.'), findsOneWidget);
+  });
+
+  testWidgets('restoring says when the name was taken', (tester) async {
+    await open(tester, 'Trash');
+    await select(tester, ['old.txt']);
+    await press(tester, 'Restore');
+    expect(phone.calls, ['restore one']);
+    expect(
+      find.text('Restored 1 item, 1 renamed, because the name was taken'),
+      findsOneWidget,
+    );
+  });
+}

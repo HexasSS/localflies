@@ -44,8 +44,10 @@ address. Answers to that question are not trusted.
 6. Copies never overwrite a file without asking. Interrupted copies continue, and
    an incomplete file never has the final name.
 7. Deleting on the phone moves items to `.localfiles-trash` in the same storage,
-   with a note of where they came from. Restoring never replaces anything. Only
-   items in the trash can be deleted for good, and the PC asks first.
+   with a note of where they came from. The PC asks first, and a file that changed
+   since the PC showed it is kept. Restoring never replaces anything. Only items
+   in the trash can be deleted for good, and the PC asks again, saying how much
+   will be gone.
 8. A move, rename or copy that meets a taken name changes nothing until the person
    chooses. "Replace" sends the old item to the trash.
 9. The phone refuses to change its storage roots, the `Android` folder and the
