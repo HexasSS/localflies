@@ -104,7 +104,6 @@ class _StorageViewState extends State<StorageView> {
   Future<void> _load() async {
     final request = ++_request;
     final section = _section;
-    widget.selection.clear();
     setState(() {
       _contentError = null;
       _folder = null;
@@ -138,16 +137,22 @@ class _StorageViewState extends State<StorageView> {
     }
   }
 
-  void _open(String path) {
-    _section = _Section.folders;
-    _path = path;
+  /// Loads another place because the person went there. All tabs share the
+  /// selection, so a scan that ends in the background must not clear it.
+  void _goTo(_Section section) {
+    widget.selection.clear();
+    _section = section;
     _load();
   }
 
+  void _open(String path) {
+    _path = path;
+    _goTo(_Section.folders);
+  }
+
   void _showLargest(FileKind? kind) {
-    _section = _Section.largest;
     _kind = kind;
-    _load();
+    _goTo(_Section.largest);
   }
 
   void _tapFile(RemoteEntry file, List<RemoteEntry> all) {
@@ -256,10 +261,7 @@ class _StorageViewState extends State<StorageView> {
                 ButtonSegment(value: _Section.kinds, label: Text('File types')),
               ],
               selected: {_section},
-              onSelectionChanged: (chosen) {
-                _section = chosen.single;
-                _load();
-              },
+              onSelectionChanged: (chosen) => _goTo(chosen.single),
             ),
             if (running) ...[
               const SizedBox.square(
@@ -355,7 +357,7 @@ class _StorageViewState extends State<StorageView> {
     const most = 60;
     final sized = [
       for (final entry in entries)
-        if (entry.bytes > 0) entry,
+        if (entry.bytes > 0 && entry.isSizeKnown) entry,
     ];
     final rest = sized.skip(most).fold(0, (sum, entry) => sum + entry.bytes);
     return [
@@ -386,10 +388,16 @@ class _StorageViewState extends State<StorageView> {
       minTileHeight: 56,
       selected: widget.selection.contains(entry),
       // The phone's storage as a whole is not offered as one selection.
-      leading: _path.isEmpty ? const Icon(Icons.smartphone) : _mark(entry),
+      leading: _path.isEmpty
+          ? const Icon(Icons.smartphone)
+          : _mark(entry, enabled: !item.closed),
       title: Text(entry.name, overflow: TextOverflow.ellipsis),
-      subtitle: item.closed ? const Text('Closed by Android') : null,
-      trailing: item.closed
+      subtitle: item.closed
+          ? const Text('Closed by Android')
+          : item.unscanned
+          ? const Text('Not in the last scan')
+          : null,
+      trailing: !item.isSizeKnown
           ? const Text('Size unknown')
           : Row(
               mainAxisSize: MainAxisSize.min,
@@ -413,17 +421,19 @@ class _StorageViewState extends State<StorageView> {
                 ),
               ],
             ),
-      onTap: () => entry.isFolder ? _open(entry.path) : _tapFile(entry, files),
+      onTap: item.closed
+          ? null
+          : () => entry.isFolder ? _open(entry.path) : _tapFile(entry, files),
     );
   }
 
-  Widget _mark(RemoteEntry entry) => Row(
+  Widget _mark(RemoteEntry entry, {bool enabled = true}) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       Checkbox(
         semanticLabel: 'Select ${entry.name}',
         value: widget.selection.contains(entry),
-        onChanged: (_) => widget.selection.toggle(entry),
+        onChanged: enabled ? (_) => widget.selection.toggle(entry) : null,
       ),
       Icon(
         entry.isFolder

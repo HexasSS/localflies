@@ -176,6 +176,27 @@ void main() {
       expect(client.storageFolder('Internal storage/../..'), refusedWith(403));
     });
 
+    test('a folder newer than the scan has an unknown size', () async {
+      await scan();
+      await put('New/big.mp4', 8000);
+      final folders = await client.storageFolder('Internal storage');
+      final added = folders.singleWhere((folder) => folder.entry.name == 'New');
+      expect((added.unscanned, added.isSizeKnown), (true, false));
+      expect(folders.where((folder) => folder.unscanned).length, 1);
+      await scan();
+      final again = await client.storageFolder('Internal storage');
+      expect(again.first.bytes, 8000);
+      expect(again.first.isSizeKnown, isTrue);
+    });
+
+    test('a folder Android keeps closed is refused, not empty', () async {
+      await scan();
+      final android = await client.storageFolder('Internal storage/Android');
+      final data = android.singleWhere((folder) => folder.closed);
+      expect(data.entry.name, 'data');
+      expect(client.storageFolder(data.entry.path), refusedWith(403));
+    });
+
     test('every storage request needs a paired PC', () async {
       final stranger = PcClient(
         PairedPhone(

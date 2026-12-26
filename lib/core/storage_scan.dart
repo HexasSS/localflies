@@ -70,6 +70,7 @@ class StorageEntry {
     required this.bytes,
     required this.files,
     this.closed = false,
+    this.unscanned = false,
   });
 
   factory StorageEntry.fromJson(Map<String, dynamic> json) => StorageEntry(
@@ -77,18 +78,27 @@ class StorageEntry {
     bytes: json['bytes'] as int,
     files: json['files'] as int,
     closed: json['closed'] as bool? ?? false,
+    unscanned: json['unscanned'] as bool? ?? false,
   );
 
   final RemoteEntry entry;
   final int bytes;
   final int files;
+
+  /// Android keeps this folder closed, so [bytes] says nothing about it.
   final bool closed;
+
+  /// This folder is newer than the last scan, so [bytes] is not known yet.
+  final bool unscanned;
+
+  bool get isSizeKnown => !closed && !unscanned;
 
   Map<String, dynamic> toJson() => {
     'entry': entry,
     'bytes': bytes,
     'files': files,
     if (closed) 'closed': true,
+    if (unscanned) 'unscanned': true,
   };
 }
 

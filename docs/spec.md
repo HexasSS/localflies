@@ -66,7 +66,8 @@ address. Answers to that question are not trusted.
 4. What the scan cannot see is shown as "Apps and system". That is the used space
    minus the files that were counted. The app's own trash is shown apart, because
    it takes space until it is emptied. Folders that Android keeps closed are
-   marked, never shown as empty.
+   marked, never shown as empty. Folders newer than the scan have no size yet,
+   and say so.
 
 ## Android limits
 

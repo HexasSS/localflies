@@ -416,6 +416,13 @@ class PhoneServer {
   /// come from the last scan.
   Future<List<StorageEntry>> _storageFolder(String path) async {
     final folders = _scanned().folders;
+    if (folders[path]?.closed ?? false) {
+      // Android may list it as empty, which would be wrong to pass on.
+      throw const FriendlyException(
+        'Android does not allow this folder to be opened.',
+        status: 403,
+      );
+    }
     final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
     return [
       for (final entry in entries)
@@ -425,6 +432,7 @@ class PhoneServer {
             bytes: folders[entry.path]?.bytes ?? 0,
             files: folders[entry.path]?.files ?? 0,
             closed: folders[entry.path]?.closed ?? false,
+            unscanned: !folders.containsKey(entry.path),
           )
         else
           StorageEntry(entry: entry, bytes: entry.size, files: 1),
