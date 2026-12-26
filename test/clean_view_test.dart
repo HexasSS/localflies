@@ -6,11 +6,37 @@ import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
 import 'package:localfiles/core/storage_scan.dart';
 import 'package:localfiles/core/store.dart';
+import 'package:localfiles/pc/backup_state.dart';
 import 'package:localfiles/pc/browser.dart';
 import 'package:localfiles/pc/clean_view.dart';
+import 'package:localfiles/pc/entry_tile.dart';
 import 'package:localfiles/pc/pc_state.dart';
 import 'package:localfiles/pc/phone_scan.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _Backup extends BackupState {
+  _Backup(super.pc, super.store);
+
+  var copies = <String>{};
+
+  @override
+  Future<Set<String>> findCopies(List<RemoteEntry> files) async => {
+    for (final file in files)
+      if (copies.contains(file.path)) file.path,
+  };
+}
+
+class _State extends PcState {
+  _State(super.store);
+
+  late final _own = _Backup(
+    this,
+    JsonStore(Directory.systemTemp.path, 'unused.json'),
+  );
+
+  @override
+  _Backup get backup => _own;
+}
 
 /// Answers like a phone, without a network.
 class _Phone extends PcClient {
@@ -31,6 +57,7 @@ class _Phone extends PcClient {
   var cannotClean = false;
   var trashFails = false;
   final asked = <String>[];
+  (FileKind?, int)? askedFor;
   final files = {
     CleanGroup.large: [
       _file('S/Movies/film.mkv', 900),
@@ -42,12 +69,13 @@ class _Phone extends PcClient {
     ],
   };
 
-  static RemoteEntry _file(String path, int megabytes) => RemoteEntry(
-    path: path,
-    isFolder: false,
-    size: megabytes * 1000000,
-    modified: DateTime(2025),
-  );
+  static RemoteEntry _file(String path, int megabytes, [int year = 2025]) =>
+      RemoteEntry(
+        path: path,
+        isFolder: false,
+        size: megabytes * 1000000,
+        modified: DateTime(year),
+      );
 
   @override
   Future<StorageStatus> storageStatus() async {
@@ -82,6 +110,7 @@ class _Phone extends PcClient {
     FileKind? kind,
   ]) async {
     asked.add('${group.name} ${filter.megabytes} ${filter.days}');
+    askedFor = (kind, filter.daysOf(group));
     final found = files[group] ?? [];
     return CleanList(found, FolderTotal(files: found.length));
   }
@@ -102,7 +131,7 @@ class _Phone extends PcClient {
 void main() {
   late _Phone phone;
   late Selection selection;
-  late PcState state;
+  late _State state;
   var trashOpened = 0;
 
   setUp(() {
@@ -116,7 +145,7 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(phone.close);
     selection = Selection();
-    state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
+    state = _State(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = phone;
     final scan = PhoneScan(state);
     addTearDown(scan.dispose);
@@ -162,7 +191,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(phone.asked, ['large 100 30', 'large 500 30', 'whatsapp 500 30']);
     expect(find.textContaining('may no longer open'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Audio'));
+    await tester.tap(find.text('All types'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Audio').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all 1 shown'));
     expect(selection.items.single.name, 'note.opus');
@@ -206,5 +237,114 @@ void main() {
     phone.cannotClean = true;
     await show(tester);
     expect(find.textContaining('Update it'), findsOneWidget);
+  });
+
+  testWidgets('files can be sorted, which keeps the selection', (tester) async {
+    phone.files[CleanGroup.large] = [
+      _Phone._file('S/b.mkv', 900, 2024),
+      _Phone._file('S/C.mkv', 300, 2023),
+      _Phone._file('S/a.mkv', 200, 2025),
+    ];
+    await show(tester);
+    List<String> names() => [
+      for (final tile in tester.widgetList<ListTile>(find.byType(ListTile)))
+        (tile.title! as Text).data!,
+    ];
+    expect(names(), ['b.mkv', 'C.mkv', 'a.mkv']);
+    await tester.tap(find.bySemanticsLabel('Select C.mkv'));
+
+    var shown = 'Largest first';
+    for (final (order, expected) in [
+      ('Smallest first', ['a.mkv', 'C.mkv', 'b.mkv']),
+      ('Newest first', ['a.mkv', 'b.mkv', 'C.mkv']),
+      ('Oldest first', ['C.mkv', 'b.mkv', 'a.mkv']),
+      ('By name', ['a.mkv', 'b.mkv', 'C.mkv']),
+    ]) {
+      await tester.tap(find.text(shown));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(order).last);
+      await tester.pumpAndSettle();
+      expect(names(), expected);
+      shown = order;
+    }
+    expect(selection.items.single.name, 'C.mkv');
+  });
+
+  testWidgets('files can be shown and selected as thumbnails', (tester) async {
+    await show(tester);
+    await tester.tap(find.byTooltip('Show thumbnails'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.text('900 MB, 2025-01-01'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Select film.mkv'));
+    await tester.pumpAndSettle();
+    expect(selection.items.single.name, 'film.mkv');
+
+    // The choice goes along to the other groups.
+    await tester.tap(find.text('WhatsApp media'));
+    await tester.pumpAndSettle();
+    expect(find.text('clip.mp4'), findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
+    await tester.tap(find.byTooltip('Show as list'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ListTile), findsNWidgets(2));
+  });
+
+  testWidgets('age and type narrow the list together', (tester) async {
+    await show(tester);
+    await tester.tap(find.text('All types'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Videos').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select all 2 shown'));
+    await tester.tap(find.text('Any age'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Over 6 months').last);
+    await tester.pumpAndSettle();
+    expect(phone.askedFor, (FileKind.video, 182));
+    expect(selection.items, isEmpty);
+
+    // Screenshots keep their own age, and every group starts with all types.
+    await tester.tap(find.text('Screenshots'));
+    await tester.pumpAndSettle();
+    expect(phone.askedFor, (null, 30));
+    await tester.tap(find.text('App installers'));
+    await tester.pumpAndSettle();
+    expect(phone.askedFor, (null, 182));
+    expect(find.text('All types'), findsNothing);
+  });
+
+  testWidgets('a mark goes when its copy is gone', (tester) async {
+    await show(tester);
+    final mark = find.byType(BackedUpMark);
+    expect(mark, findsNothing);
+    state.backup.copies = {'S/Movies/film.mkv'};
+    void comeBack() {
+      for (final now in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(now);
+      }
+    }
+
+    comeBack();
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'film.mkv'),
+        matching: mark,
+      ),
+      findsOneWidget,
+    );
+    expect(mark, findsOneWidget);
+    await tester.tap(find.byTooltip('Show thumbnails'));
+    await tester.pumpAndSettle();
+    expect(mark, findsOneWidget);
+
+    state.backup.copies = {};
+    comeBack();
+    await tester.pumpAndSettle();
+    expect(mark, findsNothing);
   });
 }

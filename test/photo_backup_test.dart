@@ -374,6 +374,47 @@ void main() {
       expect(await copies(), {'Camera/a.jpg': 'one', 'Camera/b.jpg': 'two'});
     });
 
+    test('a file is only called safe while its copy is there', () async {
+      final a = await photo('DCIM/Camera/a.jpg', 'one');
+      await photo('DCIM/Camera/b.jpg', 'two');
+      await photo('Download/c.jpg', 'three');
+      await state.usePhone(phone);
+      Future<Set<String>> safe() async => state.backup.findCopies([
+        ...await client.list('S/DCIM/Camera'),
+        ...await client.list('S/Download'),
+      ]);
+      expect(await safe(), isEmpty);
+      await state.backup.setUp(pc.path, onlyNew: false);
+      await settled();
+      const all = {
+        'S/DCIM/Camera/a.jpg',
+        'S/DCIM/Camera/b.jpg',
+        'S/Download/c.jpg',
+      };
+      expect(await safe(), all);
+
+      // The history still has the copy that is removed here.
+      final copy = File(p.join(pc.path, 'Camera', 'b.jpg'));
+      await copy.delete();
+      expect(state.backup.count, 3);
+      expect(await safe(), all.difference({'S/DCIM/Camera/b.jpg'}));
+
+      // One that was cut short is no copy either.
+      await copy.writeAsString('tw');
+      await copy.setLastModified(DateTime(2026, 1, 1, 12));
+      expect(await safe(), all.difference({'S/DCIM/Camera/b.jpg'}));
+
+      // Neither is an older version of a file that has changed since.
+      await a.writeAsString('ONE');
+      await a.setLastModified(DateTime(2026, 1, 2));
+      expect(await safe(), {'S/Download/c.jpg'});
+
+      // The same path on another phone can be another file.
+      await state.backup.turnOff();
+      await state.backup.forgetPhone();
+      expect(await safe(), isEmpty);
+    });
+
     test('does nothing once turned off', () async {
       await state.usePhone(phone);
       await state.backup.setUp(pc.path, onlyNew: false);

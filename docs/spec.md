@@ -104,8 +104,9 @@ address. Answers to that question are not trusted.
 1. The last scan also groups files that are worth a look: large files, old
    screenshots and screen recordings, old files in the Download folder, app
    installers, and WhatsApp media. Large means 100 MB and old means 30 days,
-   and the person can change both. A file can be in several groups, so the
-   groups are never added up.
+   and the person can change both. The other groups can be narrowed to old files
+   too, and all but the installers to one type of file. A file can be in several
+   groups, so the groups are never added up.
 2. Nothing is selected in advance, and there is no button that cleans
    everything. The person selects files and deletes them as in any other list,
    so they go to the trash and can be restored.
@@ -116,6 +117,18 @@ address. Answers to that question are not trusted.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
+6. Every group, duplicates included, can be sorted by size, date or name, and
+   shown as a list or as thumbnails. The largest come first, and screenshots
+   show as thumbnails, until the person chooses otherwise. Neither choice
+   changes what is selected.
+7. A photo or video opens large from the list. There it can be deleted, also with
+   the Delete key, and the next one opens. It says how many there are and how
+   large this one is.
+8. A file is marked as backed up only if the photo backup copied this version of
+   it from this path on this phone, and the backup folder has a file with its
+   name, size and date at that moment. This is checked when the list loads, when
+   a backup ends and when the person returns to the window. The content is not
+   compared, and other copies on the PC are not marked.
 
 ## Photo backup
 

@@ -7,6 +7,7 @@ import 'albums_view.dart';
 import 'browser.dart';
 import 'drag_drop.dart';
 import 'details_panel.dart';
+import 'entry_tile.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
 import 'video_view.dart';
@@ -490,8 +491,9 @@ Future<void> showViewer(
   PcState state,
   Selection selection,
   List<RemoteEntry> entries,
-  int index,
-) => Navigator.push(
+  int index, {
+  bool Function(RemoteEntry)? isBackedUp,
+}) => Navigator.push(
   context,
   MaterialPageRoute<void>(
     builder: (_) => _Viewer(
@@ -499,6 +501,7 @@ Future<void> showViewer(
       selection: selection,
       entries: entries,
       start: index,
+      isBackedUp: isBackedUp,
     ),
   ),
 );
@@ -509,6 +512,7 @@ class _Viewer extends StatefulWidget {
     required this.selection,
     required this.entries,
     required this.start,
+    this.isBackedUp,
   });
 
   final PcState state;
@@ -517,6 +521,9 @@ class _Viewer extends StatefulWidget {
   final Selection selection;
   final List<RemoteEntry> entries;
   final int start;
+
+  /// Null where the page below does not tell.
+  final bool Function(RemoteEntry)? isBackedUp;
 
   @override
   State<_Viewer> createState() => _ViewerState();
@@ -609,6 +616,9 @@ class _ViewerState extends State<_Viewer> {
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
+        const SingleActivator(LogicalKeyboardKey.delete): () {
+          if (widget.state.copier == null) _trash();
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             Navigator.pop(context),
         // Here, so that it still works after a click in the details.
@@ -627,7 +637,25 @@ class _ViewerState extends State<_Viewer> {
         autofocus: true,
         child: Scaffold(
           appBar: AppBar(
-            title: Text(entry.name),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(entry.name),
+                Row(
+                  children: [
+                    Text(
+                      '${_index + 1} of ${_entries.length}, '
+                      '${formatSize(entry.size)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (widget.isBackedUp?.call(entry) ?? false) ...const [
+                      SizedBox(width: 12),
+                      BackedUpMark(),
+                    ],
+                  ],
+                ),
+              ],
+            ),
             actions: [
               // Without focus, so that Space stays with the video.
               ExcludeFocus(

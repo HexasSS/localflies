@@ -182,6 +182,16 @@ void main() {
         matches(CleanGroup.screenshots, const CleanFilter(days: 90)),
         isFalse,
       );
+      // The other groups have an age of their own, at first any.
+      final old = usual.withDays(CleanGroup.whatsapp, 90);
+      expect((old.days, old.otherDays), (30, 90));
+      expect(matches(CleanGroup.whatsapp, usual), isTrue);
+      expect(matches(CleanGroup.whatsapp, old), isFalse);
+      expect(matches(CleanGroup.large, old), isFalse);
+      expect(matches(CleanGroup.downloads, old), isTrue);
+      expect(usual.withDays(CleanGroup.downloads, 90).otherDays, 0);
+      final sent = CleanFilter.fromQuery(old.toQuery());
+      expect((sent.megabytes, sent.days, sent.otherDays), (100, 30, 90));
       // Without a date, nobody knows that it is old.
       const undated = RemoteEntry(path: 'a', isFolder: false);
       expect(usual.matches(CleanGroup.downloads, undated, now), isFalse);
@@ -284,6 +294,11 @@ void main() {
         FileKind.photo,
       );
       expect((photos.files.length, photos.total.files), (0, 0));
+      final oldApps = await client.cleanFiles(
+        CleanGroup.installers,
+        const CleanFilter(otherDays: 30),
+      );
+      expect((oldApps.files.length, oldApps.total.files), (0, 0));
       final totals = await client.cleanTotals(any);
       expect(totals.keys, CleanGroup.values);
       final downloads = totals[CleanGroup.downloads]!;
