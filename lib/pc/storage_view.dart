@@ -383,6 +383,7 @@ class _StorageViewState extends State<StorageView> {
     final share = total == 0 ? 0.0 : item.bytes / total;
     return ListTile(
       dense: true,
+      minTileHeight: 56,
       selected: widget.selection.contains(entry),
       // The phone's storage as a whole is not offered as one selection.
       leading: _path.isEmpty ? const Icon(Icons.smartphone) : _mark(entry),
