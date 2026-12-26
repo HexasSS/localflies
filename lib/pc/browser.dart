@@ -10,6 +10,7 @@ import '../core/models.dart';
 import 'files_view.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
+import 'storage_view.dart';
 
 /// Shows the phone's photos and folders, and copies what is selected.
 class BrowserPage extends StatefulWidget {
@@ -193,6 +194,11 @@ class _BrowserPageState extends State<BrowserPage> {
               selectedIcon: Icon(Icons.folder),
               label: Text('Files'),
             ),
+            NavigationRailDestination(
+              icon: Icon(Icons.pie_chart_outline),
+              selectedIcon: Icon(Icons.pie_chart),
+              label: Text('Storage'),
+            ),
           ],
           trailing: IconButton(
             tooltip: 'Forget this phone',
@@ -210,6 +216,7 @@ class _BrowserPageState extends State<BrowserPage> {
                   children: [
                     PhotosView(state: state, selection: _selection),
                     FilesView(state: state, selection: _selection),
+                    StorageView(state: state, selection: _selection),
                   ],
                 ),
               ),
