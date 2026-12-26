@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
+import 'actions.dart';
 import 'browser.dart';
 import 'drag_drop.dart';
 import 'pc_state.dart';
@@ -9,18 +10,10 @@ import 'thumbnail.dart';
 
 /// Walks through the phone's folders.
 class FilesView extends StatefulWidget {
-  const FilesView({
-    super.key,
-    required this.state,
-    required this.selection,
-    required this.onCopyToPhone,
-  });
+  const FilesView({super.key, required this.state, required this.selection});
 
   final PcState state;
   final Selection selection;
-
-  /// Copies files and folders of this computer into a folder on the phone.
-  final Future<void> Function(List<String> paths, String folder) onCopyToPhone;
 
   @override
   State<FilesView> createState() => _FilesViewState();
@@ -35,15 +28,25 @@ class _FilesViewState extends State<FilesView> {
   @override
   void initState() {
     super.initState();
+    widget.state.changes.addListener(_refresh);
     _open('');
   }
 
-  Future<void> _open(String path) async {
+  @override
+  void dispose() {
+    widget.state.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  // The list stays while it loads, so the scroll position does too.
+  void _refresh() => _open(_path, keep: true);
+
+  Future<void> _open(String path, {bool keep = false}) async {
     final request = ++_request;
     if (path != _path) widget.selection.clear();
     setState(() {
       _path = path;
-      _entries = null;
+      if (!keep) _entries = null;
       _error = null;
     });
     try {
@@ -60,12 +63,6 @@ class _FilesViewState extends State<FilesView> {
       if (!mounted || request != _request) return;
       setState(() => _error = explain(error));
     }
-  }
-
-  Future<void> _copyHere(List<String> paths) async {
-    final folder = _path;
-    await widget.onCopyToPhone(paths, folder);
-    if (mounted && _path == folder) await _open(folder);
   }
 
   void _tap(RemoteEntry entry) {
@@ -91,6 +88,19 @@ class _FilesViewState extends State<FilesView> {
         child: Row(
           children: [
             Expanded(child: Wrap(children: _breadcrumbs())),
+            // Nothing can be added next to the storage roots.
+            if (_path.isNotEmpty) ...[
+              TextButton.icon(
+                onPressed: () => newFolder(context, widget.state, _path),
+                icon: const Icon(Icons.create_new_folder_outlined),
+                label: const Text('New folder'),
+              ),
+              TextButton.icon(
+                onPressed: () => addFiles(context, widget.state, _path),
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Add files'),
+              ),
+            ],
             IconButton(
               tooltip: 'Refresh',
               onPressed: () => _open(_path),
@@ -103,7 +113,9 @@ class _FilesViewState extends State<FilesView> {
         child: DropIn(
           label: 'Copy to ${_path.split('/').last}',
           // The phone's storage as a whole is no place to put files.
-          onDrop: _path.isEmpty ? null : _copyHere,
+          onDrop: _path.isEmpty
+              ? null
+              : (paths) => copyToPhone(context, widget.state, paths, _path),
           child: _content(),
         ),
       ),

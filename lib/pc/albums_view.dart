@@ -25,25 +25,38 @@ class AlbumsView extends StatefulWidget {
 class _AlbumsViewState extends State<AlbumsView> {
   List<Album>? _albums;
   String? _error;
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
+    widget.state.changes.addListener(_refresh);
     _load();
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    widget.state.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() => _load(keep: true);
+
+  Future<void> _load({bool keep = false}) async {
+    final request = ++_request;
     setState(() {
-      _albums = null;
+      if (!keep) _albums = null;
       _error = null;
     });
     try {
       final albums = await widget.state.ask(
         (client) => client.albums(widget.kind),
       );
-      if (mounted) setState(() => _albums = albums);
+      if (mounted && request == _request) setState(() => _albums = albums);
     } catch (error) {
-      if (mounted) setState(() => _error = explain(error));
+      if (mounted && request == _request) {
+        setState(() => _error = explain(error));
+      }
     }
   }
 
