@@ -8,6 +8,7 @@ import 'files_view.dart';
 import 'pc_state.dart';
 import 'phone_scan.dart';
 import 'photos_view.dart';
+import 'search_view.dart';
 import 'storage_view.dart';
 import 'trash_view.dart';
 
@@ -22,11 +23,15 @@ class BrowserPage extends StatefulWidget {
 }
 
 class _BrowserPageState extends State<BrowserPage> {
-  static const _trashTab = 4;
+  static const _filesTab = 1;
+  static const _trashTab = 5;
 
   final _selection = Selection();
   late final _scan = PhoneScan(state);
   int _tab = 0;
+
+  /// A folder that another view wants to see in Files.
+  final _folderToShow = ValueNotifier<String?>(null);
 
   PcState get state => widget.state;
 
@@ -34,6 +39,7 @@ class _BrowserPageState extends State<BrowserPage> {
   void dispose() {
     _selection.dispose();
     _scan.dispose();
+    _folderToShow.dispose();
     super.dispose();
   }
 
@@ -66,6 +72,13 @@ class _BrowserPageState extends State<BrowserPage> {
     _selection.clear();
   });
 
+  void _showFolder(String path) {
+    _open(_filesTab);
+    // Cleared first, so that the same folder can be asked for again.
+    _folderToShow.value = null;
+    _folderToShow.value = path;
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     // Here, messages appear above the bar instead of covering its buttons.
@@ -89,6 +102,10 @@ class _BrowserPageState extends State<BrowserPage> {
               icon: Icon(Icons.folder_outlined),
               selectedIcon: Icon(Icons.folder),
               label: Text('Files'),
+            ),
+            NavigationRailDestination(
+              icon: Icon(Icons.search),
+              label: Text('Search'),
             ),
             NavigationRailDestination(
               icon: Icon(Icons.pie_chart_outline),
@@ -118,7 +135,16 @@ class _BrowserPageState extends State<BrowserPage> {
             index: _tab,
             children: [
               PhotosView(state: state, selection: _selection),
-              FilesView(state: state, selection: _selection),
+              FilesView(
+                state: state,
+                selection: _selection,
+                folderToShow: _folderToShow,
+              ),
+              SearchView(
+                state: state,
+                selection: _selection,
+                onShowFolder: _showFolder,
+              ),
               StorageView(state: state, selection: _selection, scan: _scan),
               CleanView(
                 state: state,

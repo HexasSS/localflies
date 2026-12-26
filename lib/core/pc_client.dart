@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart';
 
 import 'cleaning.dart';
+import 'file_search.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -271,6 +272,16 @@ class PcClient {
   /// Lists a folder, or the shared roots when [path] is empty.
   Future<List<RemoteEntry>> list(String path) =>
       _entries('/v1/list', {'path': path});
+
+  Future<SearchResult> search(SearchQuery query) async => SearchResult.fromJson(
+    await _client.json(
+      'GET',
+      '/v1/search',
+      query: query.toQuery(),
+      headers: _auth,
+      timeout: const Duration(minutes: 2),
+    ),
+  );
 
   Future<List<RemoteEntry>> media(
     MediaFilter filter, {

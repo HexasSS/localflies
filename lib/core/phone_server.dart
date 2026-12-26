@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 
 import 'cleaning.dart';
+import 'file_search.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -279,6 +281,16 @@ class PhoneServer {
         final path = query['path'] ?? '';
         final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
         return _reply(request, {'entries': entries});
+      case 'GET /v1/search':
+        final found = await _search(tree.roots, SearchQuery.fromQuery(query));
+        // Looking takes a while, and access may have ended meanwhile.
+        if (!paired.contains(pc)) {
+          throw const FriendlyException(
+            'This computer is not paired with the phone.',
+            status: 401,
+          );
+        }
+        return _reply(request, found.toJson());
       case 'GET /v1/media':
         final filter = MediaFilter.fromQuery(query);
         final offset = max(0, int.parse(query['offset'] ?? '0'));
@@ -352,6 +364,12 @@ class PhoneServer {
     }
     return _change(request, route, query, pc);
   }
+
+  // Static, so that the isolate is not handed the server.
+  static Future<SearchResult> _search(
+    Map<String, String> roots,
+    SearchQuery query,
+  ) => Isolate.run(() => searchFiles(roots, query));
 
   static FolderTotal _total(Iterable<RemoteEntry> files) {
     final total = FolderTotal();

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
@@ -10,10 +11,18 @@ import 'thumbnail.dart';
 
 /// Walks through the phone's folders.
 class FilesView extends StatefulWidget {
-  const FilesView({super.key, required this.state, required this.selection});
+  const FilesView({
+    super.key,
+    required this.state,
+    required this.selection,
+    this.folderToShow,
+  });
 
   final PcState state;
   final Selection selection;
+
+  /// Opens the folder that this is set to.
+  final ValueListenable<String?>? folderToShow;
 
   @override
   State<FilesView> createState() => _FilesViewState();
@@ -32,13 +41,19 @@ class _FilesViewState extends State<FilesView> {
   void initState() {
     super.initState();
     widget.state.changes.addListener(_refresh);
+    widget.folderToShow?.addListener(_show);
     _open('');
   }
 
   @override
   void dispose() {
     widget.state.changes.removeListener(_refresh);
+    widget.folderToShow?.removeListener(_show);
     super.dispose();
+  }
+
+  void _show() {
+    if (widget.folderToShow!.value case final path?) _open(path);
   }
 
   // The list stays while it loads, so the scroll position does too.

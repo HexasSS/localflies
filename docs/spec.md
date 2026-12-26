@@ -5,7 +5,7 @@ organize them there, with no cable or cloud.
 
 | Area | In the first version | Later |
 | --- | --- | --- |
-| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied | Search by name, type, size and date |
+| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied, search by name, type, size and date | |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
 | Storage | Which folders, files and file types fill the phone, as a list and a map, and files worth cleaning up | Duplicate finder |
@@ -26,7 +26,7 @@ one opens, and after the last one the viewer closes.
    APK and a Windows installer.
 
 After these, as separate work: copy to the PC and then remove from the phone once
-the copy is proven identical, automatic photo backup, and search by name, type, size and date. Drag and drop between the
+the copy is proven identical, automatic photo backup, and search by name, type, size and date (see Search). Drag and drop between the
 phone and Windows folders is part of step 2.
 
 ## Roles
@@ -104,6 +104,20 @@ address. Answers to that question are not trusted.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
+
+## Search
+
+1. The phone does the looking and sends only what matches. It reads the folders
+   as they are at that moment, so no storage scan is needed first.
+2. Words typed for the name can be in any order and any case. A type, a size and
+   a date of last change narrow the result, also without any words.
+3. Folders are found by their name only, so not once a type, size or date is
+   chosen. Hidden files, the app's trash and folders that Android keeps closed
+   are not searched.
+4. The PC gets the first 1,000 matches in the chosen order and says how many
+   there are in all.
+5. Results can be opened, copied, moved, renamed, deleted and dragged out as in
+   the other lists, or shown in their folder in Files.
 
 ## Playing videos
 
