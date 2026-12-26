@@ -432,6 +432,12 @@ void main() {
       client.close();
     });
 
+    test('files dragged out together get different names', () {
+      expect(distinctNames(['a.jpg', 'A.jpg', 'a (1).jpg', 'a.jpg', 'b']), [
+        'a.jpg', 'A (1).jpg', 'a (1) (1).jpg', 'a (2).jpg', 'b', //
+      ]);
+    });
+
     test('reads a file in order across drops, for drag and drop', () async {
       final phone = await pair(server);
       final direct = PcClient(phone);
@@ -453,6 +459,15 @@ void main() {
         throwsA(isA<FriendlyException>()),
       );
       expect(received.length, 0);
+
+      // More refusals than connections must not use them all up.
+      for (var i = 0; i < 10; i++) {
+        await expectLater(
+          readFile(entry, ConnectionRetry(client: () => direct), received.add),
+          throwsA(isA<FriendlyException>()),
+        );
+      }
+      await direct.list('').timeout(const Duration(seconds: 10));
       direct.close();
       client.close();
       await proxy.stop();

@@ -99,7 +99,7 @@ class _PhotosViewState extends State<PhotosView> {
     final entries = <RemoteEntry>[];
     var complete = false;
     try {
-      while (!complete && entries.length < wanted) {
+      while (!complete && (entries.length < wanted || !entries.any(_isThere))) {
         final page = await widget.state.ask(
           (client) =>
               client.media(filter, offset: entries.length, limit: _pageSize),
@@ -133,10 +133,13 @@ class _PhotosViewState extends State<PhotosView> {
     });
   }
 
+  /// The phone's index can still list files that are gone, without a path.
+  static bool _isThere(RemoteEntry entry) => entry.path.isNotEmpty;
+
   void _add(List<RemoteEntry> page) {
     for (final entry in page) {
       // A new photo shifts the pages, so an entry can arrive twice.
-      if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
+      if (!_isThere(entry) || !_seen.add(entry.path)) continue;
       final taken = entry.taken ?? entry.modified ?? DateTime(1970);
       final day = DateTime(taken.year, taken.month, taken.day);
       (_days[day] ??= []).add(entry);
@@ -151,13 +154,17 @@ class _PhotosViewState extends State<PhotosView> {
       _error = null;
     });
     try {
-      final page = await widget.state.ask(
-        (client) => client.media(_filter, offset: _offset, limit: _pageSize),
-      );
-      if (!mounted || generation != _generation) return;
-      _offset += page.length;
-      _complete = page.length < _pageSize;
-      _add(page);
+      List<RemoteEntry> page;
+      do {
+        page = await widget.state.ask(
+          (client) => client.media(_filter, offset: _offset, limit: _pageSize),
+        );
+        if (!mounted || generation != _generation) return;
+        _offset += page.length;
+        _complete = page.length < _pageSize;
+        _add(page);
+        // A page with nothing to show would look like the end.
+      } while (!_complete && !page.any(_isThere));
     } catch (error) {
       if (generation == _generation) _error = explain(error);
     } finally {

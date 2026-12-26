@@ -259,6 +259,24 @@ void main() {
     expect(find.text('1 March 2026'), findsNothing);
   });
 
+  testWidgets('photos after a page of files that are gone still show', (
+    tester,
+  ) async {
+    await open(tester, 'Files');
+    phone.photos = [
+      for (var i = 0; i < 200; i++)
+        const RemoteEntry(path: '', isFolder: false),
+      RemoteEntry(
+        path: 'S/a.jpg',
+        isFolder: false,
+        taken: DateTime(2026, 3, 1),
+      ),
+    ];
+    await press(tester, 'Photos');
+    await press(tester, 'Oldest first');
+    expect(find.text('1 March 2026'), findsOneWidget);
+  });
+
   testWidgets('a taken name asks for another one', (tester) async {
     await openStorage(tester);
     phone.taken.add('b.txt');

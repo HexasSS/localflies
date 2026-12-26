@@ -44,18 +44,29 @@ class DragOut extends StatelessWidget {
     }
     return DragItemWidget(
       allowedOperations: () => [DropOperation.copy],
-      dragItemProvider: (_) => _item(entry),
+      dragItemProvider: (_) => _item(entry, safeWindowsName(entry.name)),
       child: DraggableWidget(
         onDragConfiguration: (configuration, _) {
           if (!selection.contains(entry)) return configuration;
           final image = configuration.items.single.image;
+          final others = [
+            for (final other in selection.items)
+              if (!other.isFolder && other.path != entry.path) other,
+          ];
+          // Photos from different folders can have the same name.
+          final names = distinctNames([
+            entry.name,
+            for (final other in others) other.name,
+          ]);
           return DragConfiguration(
             allowedOperations: configuration.allowedOperations,
             items: [
               ...configuration.items,
-              for (final other in selection.items)
-                if (!other.isFolder && other.path != entry.path)
-                  DragConfigurationItem(item: _item(other), image: image),
+              for (final (index, other) in others.indexed)
+                DragConfigurationItem(
+                  item: _item(other, names[index + 1]),
+                  image: image,
+                ),
             ],
           );
         },
@@ -64,11 +75,8 @@ class DragOut extends StatelessWidget {
     );
   }
 
-  DragItem _item(RemoteEntry entry) {
-    final item = DragItem(
-      localData: ownDrag,
-      suggestedName: safeWindowsName(entry.name),
-    );
+  DragItem _item(RemoteEntry entry, String name) {
+    final item = DragItem(localData: ownDrag, suggestedName: name);
     item.addVirtualFile(
       format: const SimpleFileFormat(
         mimeTypes: ['application/octet-stream'],

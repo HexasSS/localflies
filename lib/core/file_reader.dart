@@ -26,6 +26,8 @@ Future<void> readFile(
     final continues = response.statusCode == HttpStatus.partialContent;
     if (response.headers.value(HttpHeaders.etagHeader) != version ||
         continues != offset > 0) {
+      // Gives the connection back. Only a few can be open at once.
+      await response.listen(null, onError: (_) {}).cancel();
       throw const FriendlyException(
         'The file changed on the phone. Refresh and try again.',
       );

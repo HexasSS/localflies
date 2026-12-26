@@ -70,6 +70,8 @@ class _BrowserPageState extends State<BrowserPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
+        // With an action it would stay, and hold back every later message.
+        persist: false,
         action: showFolder
             ? SnackBarAction(
                 label: 'Open folder',
