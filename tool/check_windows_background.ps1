@@ -50,18 +50,23 @@ try {
   [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
   Wait-For 'closing quits' { $first.HasExited }
 
-  foreach ($try in 1..25) {
-    $new = $false
-    $held = New-Object Threading.Mutex($true, 'Local\localfiles-pc', [ref]$new)
-    $first = Start-App $exe
-    Start-Sleep -Seconds 2
-    Write-Host "try ${try}: owned=$new ended=$($first.HasExited) window=$(Window) thread=$([Threading.Thread]::CurrentThread.ManagedThreadId)"
-    if (-not $first.HasExited -and (Window) -eq [IntPtr]::Zero -and $new) { $held.ReleaseMutex() }
-    $held.Dispose()
-    Get-Process localflies -ErrorAction SilentlyContinue | Stop-Process -Force
-    Start-Sleep -Milliseconds 200
+  # A start while another copy holds on without a window waits for it.
+  # A process counts as ended a moment before it has let go of everything, so
+  # the lock is waited for, not just created.
+  $held = New-Object Threading.Mutex($false, 'Local\localfiles-pc')
+  try {
+    if (-not $held.WaitOne(10000)) { throw 'The first one kept the lock.' }
+  } catch [Threading.AbandonedMutexException] {
+    # Ours now all the same.
   }
-  throw 'diagnosis run'
+  $first = Start-App $exe
+  Start-Sleep -Seconds 3
+  if ($first.HasExited -or (Window) -ne [IntPtr]::Zero) {
+    throw "Did not wait: ended=$($first.HasExited) code=$($first.ExitCode) window=$(Window)"
+  }
+  $held.ReleaseMutex()
+  $held.Dispose()
+  Wait-For 'it starts once the other lets go' { [Win]::IsWindowVisible((Window)) }
 
   # A start right after closing, while the old one may still be ending.
   [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
