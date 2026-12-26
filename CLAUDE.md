@@ -31,6 +31,8 @@ The behaviour is defined in docs/spec.md. Update it when behaviour changes.
   changes go through `PhoneChanges`, which only ever deletes from its trash.
 - From the PC, send changes with `PcState.change` and reads with `PcState.ask`.
 - Copies go to a `.part` file that is renamed only when complete.
+- Copy file contents with `PcClient.transfer`, which works in an isolate of its
+  own. In the window's isolate, network data waits for the window.
 - Changes to pairing, access or copying need a test in `test/`. File operations
   are in `test/changes_test.dart`, the photo backup in
   `test/photo_backup_test.dart`, everything else in `test/core_test.dart`.
