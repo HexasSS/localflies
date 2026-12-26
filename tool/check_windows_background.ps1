@@ -50,6 +50,24 @@ try {
   [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
   Wait-For 'closing quits' { $first.HasExited }
 
+  # A start while another copy holds on without a window waits for it.
+  $held = New-Object Threading.Mutex($true, 'Local\localfiles-pc')
+  $first = Start-App $exe
+  Start-Sleep -Seconds 3
+  if ($first.HasExited -or (Window) -ne [IntPtr]::Zero) { throw 'Did not wait.' }
+  $held.ReleaseMutex()
+  $held.Dispose()
+  Wait-For 'it starts once the other lets go' { [Win]::IsWindowVisible((Window)) }
+
+  # A start right after closing, while the old one may still be ending.
+  [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
+  $second = Start-App $exe
+  Wait-For 'a start during closing is not lost' {
+    $first.HasExited -and -not $second.HasExited -and [Win]::IsWindowVisible((Window))
+  }
+  [Win]::PostMessage((Window), $close, 0, 0) | Out-Null
+  Wait-For 'and closes again' { $second.HasExited }
+
   # Both switches on.
   New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
   '{"start":true,"tray":true}' | Set-Content $settings -Encoding ascii

@@ -153,6 +153,7 @@ The Backup page on Windows has two switches, both off at first.
    app opens, so it follows the folder of the version used last.
 2. **Keep running near the clock** makes closing the window hide it. The icon
    opens it again, and its menu quits. A video that was playing pauses.
+   A question about a taken name brings the window back.
 3. The app runs only once. Opening it again shows the running window. Opening it
    from another folder, as after an update, asks before it closes the running
    one. Versions before this one are not noticed.

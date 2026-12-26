@@ -20,16 +20,19 @@ class Background {
   // usually an older version, is closed if the person says so.
   static bool ClaimSingleInstance(const wchar_t* title, bool from_startup);
 
-  // |window| is the app's window. |on_hidden| is called when closing it only
-  // hid it. With |start_in_tray| the icon is there at once.
+  // |window| is the app's window. |on_hidden| is told when closing it only hid
+  // it, and when it is back. With |start_in_tray| the icon is there at once.
   void Attach(HWND window, bool start_in_tray,
-              std::function<void()> on_hidden);
+              std::function<void(bool)> on_hidden);
 
   // Writes the entry that starts this copy of the app with Windows, or removes
   // it, and adds or removes the icon. |turned_on| is true when the person just
   // switched starting with Windows on, which also lifts a block set in Task
   // Manager. False when Windows refused to save the entry.
   bool Apply(bool start_with_windows, bool keep_in_tray, bool turned_on);
+
+  // Brings back a window that was closed to the icon, or started there.
+  void ShowIfHidden();
 
   // Whether the person turned the entry off in Task Manager or in Settings.
   static bool IsStartBlocked();
@@ -38,6 +41,8 @@ class Background {
   std::optional<LRESULT> Handle(UINT message, WPARAM wparam, LPARAM lparam);
 
  private:
+  static bool WriteEntry(bool start_with_windows, bool keep_in_tray,
+                         bool turned_on);
   void AddIcon();
   void RemoveIcon();
   void Show();
@@ -45,10 +50,12 @@ class Background {
   void ShowMenu();
 
   HWND window_ = nullptr;
-  std::function<void()> on_hidden_;
+  std::function<void(bool)> on_hidden_;
   bool keep_in_tray_ = false;
   bool has_icon_ = false;
+  bool hidden_ = false;
   bool quitting_ = false;
+  bool closing_ = false;
   UINT taskbar_created_ = 0;
 };
 

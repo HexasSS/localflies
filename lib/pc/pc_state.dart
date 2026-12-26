@@ -132,7 +132,7 @@ class PcState extends ChangeNotifier {
       phoneId: client!.phone.fingerprint,
       client: () => client,
       reconnect: relocate,
-      onClash: onClash,
+      onClash: _inView(onClash),
       onProgress: _onProgress,
     );
     return _run(copier, () => copier.copy(items, folder));
@@ -150,7 +150,7 @@ class PcState extends ChangeNotifier {
       phoneId: client!.phone.fingerprint,
       client: () => client,
       reconnect: relocate,
-      onClash: onClash,
+      onClash: _inView(onClash),
       verify: true,
       onProgress: _onProgress,
     );
@@ -179,7 +179,7 @@ class PcState extends ChangeNotifier {
     final uploader = Uploader(
       client: () => client,
       reconnect: relocate,
-      onClash: onClash,
+      onClash: _inView(onClash),
       onProgress: _onProgress,
     );
     return _run(
@@ -188,6 +188,15 @@ class PcState extends ChangeNotifier {
           uploader.copy(localPaths, folder).whenComplete(() => changes.value++),
     );
   }
+
+  /// A question must be seen: an unanswered one holds up the copy, and with it
+  /// the backup.
+  Future<Clash> Function(String) _inView(
+    Future<Clash> Function(String) onClash,
+  ) => (path) async {
+    await windows?.show();
+    return onClash(path);
+  };
 
   final _sinceProgress = Stopwatch()..start();
   Object? _lastStep;

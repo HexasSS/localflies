@@ -15,14 +15,20 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late List<Map<Object?, Object?>> sent;
   late bool refuses;
+  late int shows;
   late Directory folder;
 
   setUp(() async {
     sent = [];
     refuses = false;
+    shows = 0;
     folder = await Directory.systemTemp.createTemp('windows_settings');
     messenger.setMockMethodCallHandler(WindowsSettings.channel, (call) async {
       if (refuses) throw PlatformException(code: 'refused');
+      if (call.method == 'show') {
+        shows++;
+        return null;
+      }
       sent.add(call.arguments as Map<Object?, Object?>);
       return false;
     });
@@ -68,6 +74,42 @@ void main() {
       throwsA(isA<PlatformException>()),
     );
     expect(it.startWithWindows, false);
+  });
+
+  test('a settings file that cannot be read changes nothing', () async {
+    // Bytes that are not text make reading fail.
+    await File('${folder.path}/windows.json').writeAsBytes([0xff, 0xfe, 0]);
+    await settings().load();
+    expect(sent, isEmpty);
+  });
+
+  test('a choice that cannot be saved is taken back', () async {
+    final it = settings();
+    await it.load();
+    // A folder in its place makes the write fail.
+    await Directory('${folder.path}/windows.json.tmp').create();
+    await expectLater(
+      it.setKeepInTray(true),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(it.keepInTray, false);
+    expect(sent.last['keepInTray'], false);
+  });
+
+  test('knows whether the window is hidden', () async {
+    final it = settings();
+    await it.load();
+    Future<void> say(String method) => messenger.handlePlatformMessage(
+      WindowsSettings.channel.name,
+      WindowsSettings.channel.codec.encodeMethodCall(MethodCall(method)),
+      (_) {},
+    );
+    await say('hidden');
+    expect(it.hidden.value, true);
+    await say('shown');
+    expect(it.hidden.value, false);
+    await it.show();
+    expect(shows, 1);
   });
 
   testWidgets('the backup page has both switches', (tester) async {

@@ -27,14 +27,17 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   ListenToSettings();
-  background_.Attach(GetHandle(), start_ == Start::kInTray, [this]() {
-    channel_->InvokeMethod("hidden", nullptr);
+  background_.Attach(GetHandle(), start_ == Start::kInTray, [this](bool hidden) {
+    if (channel_) {
+      channel_->InvokeMethod(hidden ? "hidden" : "shown", nullptr);
+    }
   });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     if (start_ == Start::kShown) {
       this->Show();
-    } else if (start_ == Start::kMinimized) {
+    } else if (start_ == Start::kMinimized && !IsWindowVisible(GetHandle())) {
+      // Unless the person opened it again before this first frame.
       ShowWindow(GetHandle(), SW_SHOWMINNOACTIVE);
     }
   });
@@ -53,6 +56,11 @@ void FlutterWindow::ListenToSettings() {
           flutter_controller_->engine()->messenger(), "localfiles/windows",
           &flutter::StandardMethodCodec::GetInstance());
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "show") {
+      background_.ShowIfHidden();
+      result->Success();
+      return;
+    }
     const auto* values =
         std::get_if<flutter::EncodableMap>(call.arguments());
     if (call.method_name() != "apply" || !values) {

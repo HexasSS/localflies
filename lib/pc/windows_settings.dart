@@ -17,14 +17,22 @@ class WindowsSettings extends ChangeNotifier {
   /// The person turned the start off in Windows itself.
   bool isBlocked = false;
 
-  /// Counts how often closing the window hid it.
-  final hidden = ValueNotifier(0);
+  /// Whether the window was closed to the icon near the clock.
+  final hidden = ValueNotifier(false);
 
   Future<void> load() async {
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'hidden') hidden.value++;
+      if (call.method == 'hidden') hidden.value = true;
+      if (call.method == 'shown') hidden.value = false;
     });
-    final saved = await _store.read();
+    final Map<String, dynamic> saved;
+    try {
+      saved = await _store.read();
+    } catch (_) {
+      // Locked or damaged. The app must still open, and what Windows has been
+      // told stays, because the choices are not known.
+      return;
+    }
     startWithWindows = saved['start'] == true;
     keepInTray = saved['tray'] == true;
     try {
@@ -32,6 +40,15 @@ class WindowsSettings extends ChangeNotifier {
       await _apply();
     } on PlatformException {
       // The app must still open. The next change reports problems.
+    }
+  }
+
+  /// Brings back a hidden window, before something is asked in it.
+  Future<void> show() async {
+    try {
+      await channel.invokeMethod<void>('show');
+    } on PlatformException {
+      // The question then waits until the person opens the window.
     }
   }
 
@@ -51,13 +68,19 @@ class WindowsSettings extends ChangeNotifier {
     keepInTray = tray;
     try {
       await _apply(turnedOn: turnedOn);
-    } on PlatformException {
+      await _store.write({'start': start, 'tray': tray});
+    } on Exception {
       startWithWindows = before.$1;
       keepInTray = before.$2;
+      // Tells Windows the old choices again, if it had taken the new ones.
+      try {
+        await _apply();
+      } on PlatformException {
+        // The first problem is the one to report.
+      }
       rethrow;
     }
     notifyListeners();
-    await _store.write({'start': start, 'tray': tray});
   }
 
   Future<void> _apply({bool turnedOn = false}) async {
