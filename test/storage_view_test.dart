@@ -7,6 +7,7 @@ import 'package:localfiles/core/storage_scan.dart';
 import 'package:localfiles/core/store.dart';
 import 'package:localfiles/pc/browser.dart';
 import 'package:localfiles/pc/pc_state.dart';
+import 'package:localfiles/pc/phone_scan.dart';
 import 'package:localfiles/pc/storage_view.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -70,10 +71,12 @@ void main() {
     selection = Selection();
     state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = client;
+    final scan = PhoneScan(state);
+    addTearDown(scan.dispose);
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: StorageView(state: state, selection: selection),
+          body: StorageView(state: state, selection: selection, scan: scan),
         ),
       ),
     );

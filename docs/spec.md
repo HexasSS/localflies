@@ -8,7 +8,7 @@ organize them there, with no cable or cloud.
 | View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied | Search by name, type, size and date |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
-| Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
+| Storage | Which folders, files and file types fill the phone, as a list and a map, and files worth cleaning up | Duplicate finder |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
 
 ## Build order
@@ -81,6 +81,23 @@ address. Answers to that question are not trusted.
    it takes space until it is emptied. Folders that Android keeps closed are
    marked, never shown as empty. Folders newer than the scan have no size yet,
    and say so.
+
+## Cleaning up
+
+1. The last scan also groups files that are worth a look: large files, old
+   screenshots and screen recordings, old files in the Download folder, app
+   installers, and WhatsApp media. Large means 100 MB and old means 30 days,
+   and the person can change both. A file can be in several groups, so the
+   groups are never added up.
+2. Nothing is selected in advance, and there is no button that cleans
+   everything. The person selects files and deletes them as in any other list,
+   so they go to the trash and can be restored.
+3. The PC says that the trash takes space until it is emptied, how much that
+   is, and leads there.
+4. WhatsApp's chats and backups are never suggested, not even as large files.
+   The PC warns that deleted WhatsApp media may no longer open in the chats.
+5. A list holds the 1,000 largest files and says so when there are more. Files
+   that were changed or removed since the scan are left out.
 
 ## Playing videos
 

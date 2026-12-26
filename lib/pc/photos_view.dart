@@ -370,7 +370,7 @@ class _PhotosViewState extends State<PhotosView> {
                   state: widget.state,
                   selection: widget.selection,
                   entry: entries[index],
-                  child: _PhotoTile(
+                  child: PhotoTile(
                     state: widget.state,
                     selection: widget.selection,
                     entry: entries[index],
@@ -410,8 +410,10 @@ class _PhotosViewState extends State<PhotosView> {
   }
 }
 
-class _PhotoTile extends StatelessWidget {
-  const _PhotoTile({
+/// A photo or video that can be opened and selected.
+class PhotoTile extends StatelessWidget {
+  const PhotoTile({
+    super.key,
     required this.state,
     required this.selection,
     required this.entry,

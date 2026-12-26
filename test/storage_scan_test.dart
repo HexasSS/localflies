@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/cleaning.dart';
 import 'package:localfiles/core/identity.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
@@ -109,6 +110,90 @@ void main() {
     });
   });
 
+  group('groups of files to clean up', () {
+    Set<CleanGroup> groups(String path, {int megabytes = 1}) {
+      final file = RemoteEntry(
+        path: 'Internal storage/$path',
+        isFolder: false,
+        size: megabytes * 1000000,
+      );
+      return cleanGroupsOf(file, FileKind.of(file));
+    }
+
+    test('chats and their backups are never suggested', () {
+      for (final path in [
+        'Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db.crypt14',
+        'Android/media/com.whatsapp/WhatsApp/Backups/stickers.zip',
+        'Android/media/com.whatsapp/backup.apk',
+        'Android/media/com.whatsapp.w4b/WhatsApp Business/Databases/a.crypt14',
+        'WhatsApp/Databases/msgstore.db.crypt14',
+        'WhatsApp Business/Backups/a.zip',
+      ]) {
+        expect(groups(path, megabytes: 900), isEmpty, reason: path);
+      }
+    });
+
+    test('files are found where phones keep them', () {
+      expect(groups('Pictures/Screenshots/a.png'), {CleanGroup.screenshots});
+      expect(groups('DCIM/Screen Recordings/a.mp4', megabytes: 60), {
+        CleanGroup.screenshots,
+        CleanGroup.large,
+      });
+      expect(groups('Documents/screenshots.pdf'), isEmpty);
+      expect(groups('Download/a.pdf'), {CleanGroup.downloads});
+      expect(groups('Documents/Download/a.pdf'), isEmpty);
+      expect(groups('Download/a.apk'), {CleanGroup.installers});
+      expect(groups('DCIM/Camera/a.jpg'), isEmpty);
+      for (final path in [
+        'Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video/a.mp4',
+        'Android/media/com.whatsapp.w4b/WhatsApp Business/Media/a.jpg',
+        'WhatsApp/Media/a.opus',
+      ]) {
+        expect(groups(path), {CleanGroup.whatsapp}, reason: path);
+      }
+      // A folder that only has the name.
+      expect(groups('Download/WhatsApp/a.pdf'), {CleanGroup.downloads});
+    });
+
+    test('size and age decide what is large and old', () {
+      final now = DateTime(2026, 12, 26);
+      final file = RemoteEntry(
+        path: 'a',
+        isFolder: false,
+        size: 100000000,
+        modified: DateTime(2026, 11, 20),
+      );
+      bool matches(CleanGroup group, CleanFilter filter) =>
+          filter.matches(group, file, now);
+      const usual = CleanFilter();
+      expect(matches(CleanGroup.large, usual), isTrue);
+      expect(
+        matches(CleanGroup.large, const CleanFilter(megabytes: 101)),
+        isFalse,
+      );
+      expect(matches(CleanGroup.downloads, usual), isTrue);
+      expect(
+        matches(CleanGroup.screenshots, const CleanFilter(days: 90)),
+        isFalse,
+      );
+      // Without a date, nobody knows that it is old.
+      const undated = RemoteEntry(path: 'a', isFolder: false);
+      expect(usual.matches(CleanGroup.downloads, undated, now), isFalse);
+    });
+  });
+
+  test('real paths are recognized when the storage itself is a link', () {
+    final link = Link(p.join(temp.path, 'sdcard'))..createSync(shared.path);
+    final tree = SharedTree({'Internal storage': link.path});
+    for (final root in [link.path, shared.resolveSymbolicLinksSync()]) {
+      expect(
+        tree.toRemote(p.join(root, 'DCIM', 'gone.jpg')),
+        'Internal storage/DCIM/gone.jpg',
+      );
+    }
+    expect(tree.toRemote(p.join(temp.path, 'secret')), isNull);
+  }, skip: Platform.isWindows ? 'Links need extra rights there' : false);
+
   group('over the network', () {
     late PhoneServer server;
     late PairedPhone phone;
@@ -176,6 +261,52 @@ void main() {
       );
     });
 
+    test('suggestions follow what happens to the files', () async {
+      const any = CleanFilter(days: 0);
+      Future<List<String>> names(CleanGroup group) async => [
+        for (final file in (await client.cleanFiles(group, any)).files)
+          file.name,
+      ];
+      await put('Download/old.pdf', 400);
+      await put('Download/other.pdf', 500);
+      await scan();
+      expect(await names(CleanGroup.downloads), ['other.pdf', 'old.pdf']);
+      expect(await names(CleanGroup.installers), ['app.apk']);
+      final totals = await client.cleanTotals(any);
+      expect(totals.keys, CleanGroup.values);
+      final downloads = totals[CleanGroup.downloads]!;
+      expect((downloads.files, downloads.bytes), (2, 900));
+      // By default, only files older than 30 days.
+      final old = await client.cleanFiles(
+        CleanGroup.downloads,
+        const CleanFilter(),
+      );
+      expect((old.files.length, old.total.files), (0, 0));
+
+      // The folder goes to the trash, and with it what is inside.
+      await client.trash(['Internal storage/Download']);
+      expect(await names(CleanGroup.downloads), isEmpty);
+      expect(await names(CleanGroup.installers), isEmpty);
+      expect((await client.cleanTotals(any))[CleanGroup.downloads]!.files, 0);
+      await client.restore([(await client.listTrash()).single.id]);
+      expect(await names(CleanGroup.downloads), ['other.pdf', 'old.pdf']);
+
+      // Another app changes one file and removes one.
+      await put('Download/other.pdf', 501);
+      await File(p.join(shared.path, 'Download', 'app.apk')).delete();
+      expect(await names(CleanGroup.downloads), ['old.pdf']);
+      expect(await names(CleanGroup.installers), isEmpty);
+    });
+
+    test('suggestions need a scan', () async {
+      const usual = CleanFilter();
+      await expectLater(client.cleanTotals(usual), refusedWith(409));
+      await expectLater(
+        client.cleanFiles(CleanGroup.large, usual),
+        refusedWith(409),
+      );
+    });
+
     test('folders are refused before a scan and outside the share', () async {
       expect(client.storageFolder(''), refusedWith(409));
       expect(client.largestFiles(), refusedWith(409));
@@ -220,6 +351,12 @@ void main() {
       await expectLater(stranger.cancelStorageScan(), refusedWith(401));
       await expectLater(stranger.storageFolder(''), refusedWith(401));
       await expectLater(stranger.largestFiles(), refusedWith(401));
+      const usual = CleanFilter();
+      await expectLater(stranger.cleanTotals(usual), refusedWith(401));
+      await expectLater(
+        stranger.cleanFiles(CleanGroup.large, usual),
+        refusedWith(401),
+      );
       expect(server.scanner.state, ScanState.none);
     });
   });
