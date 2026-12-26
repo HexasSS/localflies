@@ -3,6 +3,16 @@
 # Running it again shows the same key again; it never replaces a key.
 & {
   $ErrorActionPreference = 'Stop'
+  Add-Type -AssemblyName System.Windows.Forms
+  # Copies text, but keeps it out of the clipboard history (Win+V) and other devices.
+  function Copy-Privately($text) {
+    $data = New-Object System.Windows.Forms.DataObject
+    $data.SetText($text)
+    foreach ($format in 'CanIncludeInClipboardHistory', 'CanUploadToCloudClipboard') {
+      $data.SetData($format, (New-Object IO.MemoryStream (, (New-Object byte[] 4))))
+    }
+    [System.Windows.Forms.Clipboard]::SetDataObject($data, $true)
+  }
   $page = 'https://github.com/HexasSS/localflies/settings/secrets/actions/new'
   $folder = Join-Path $HOME 'localflies-signing-key'
   $keyFile = Join-Path $folder 'localflies.p12'
@@ -33,15 +43,16 @@
   foreach ($secret in $secrets) {
     $number++
     Write-Host "`nSecret $number of 2: $($secret[0])" -ForegroundColor Cyan
-    Set-Clipboard -Value $secret[0]
+    Copy-Privately $secret[0]
     Start-Process $page
     Write-Host 'A GitHub page opened. Click the Name box and press Ctrl+V.'
     Read-Host 'Then come back here and press Enter' | Out-Null
-    Set-Clipboard -Value $secret[1]
+    Copy-Privately $secret[1]
     Write-Host 'Now click the Secret box, press Ctrl+V, and click Add secret.'
     Read-Host 'Then come back here and press Enter' | Out-Null
   }
-  Set-Clipboard -Value ' '
+  [System.Windows.Forms.Clipboard]::Clear()
+  Write-Host "`nTo be safe, press Win+V and choose Clear all."
   Write-Host "`nDone. Keep a private copy of this folder, for example on a USB drive:" -ForegroundColor Green
   Write-Host $folder
 }

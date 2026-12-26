@@ -34,15 +34,24 @@ jobs:
           gh run download "$BUILD" --name localflies-windows --dir localflies
           mv android/app-release.apk "localflies-$VERSION.apk"
           zip -qr "localflies-$VERSION-windows.zip" localflies
-      - name: Check which key signed the phone app
+      - name: Check whether the phone app installs over the last release
         run: |
+          set -o pipefail
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$apksigner" verify --print-certs "localflies-$VERSION.apk" | tee signer.txt
-          # A build without the permanent key uses a debug key made for that build.
-          if grep -q "CN=Android Debug" signer.txt; then
-            echo "INSTALL=Uninstall the old version first, then tap the .apk file and pair again." >> "$GITHUB_ENV"
+          key_of() {
+            "$apksigner" verify --print-certs "$1" > signer.txt || return
+            grep -o 'certificate SHA-256 digest: .*' signer.txt | sort -u
+          }
+          new=$(key_of "localflies-$VERSION.apk")
+          # Android accepts an update only from the key that signed the installed app.
+          old=
+          if gh release download --pattern '*.apk' --output previous.apk; then
+            old=$(key_of previous.apk)
+          fi
+          if [ "$new" = "$old" ]; then
+            echo "INSTALL=Tap the .apk file. It installs over the last version." >> "$GITHUB_ENV"
           else
-            echo "INSTALL=Tap the .apk file. It installs over the old version." >> "$GITHUB_ENV"
+            echo "INSTALL=Uninstall the old version first, then tap the .apk file and pair again." >> "$GITHUB_ENV"
           fi
       - name: Publish
         run: |
