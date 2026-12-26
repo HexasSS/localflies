@@ -235,6 +235,11 @@ The Backup page on Windows has two switches, both off at first.
 3. The relay runs in an isolate of its own, so that a large video does not keep
    the window from responding.
 
+## Choosing a folder or files on the PC
+
+On Windows the dialog runs on a thread of its own. Windows loads Explorer before
+it shows the dialog, and the app must keep responding meanwhile.
+
 ## Android limits
 
 - Files of cloned apps, such as a second WhatsApp, are in a separate storage. It
