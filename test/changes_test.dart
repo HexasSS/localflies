@@ -544,6 +544,28 @@ void main() {
       expect(hidden(), isEmpty);
     });
 
+    test('says why the file stopped, not that the connection did', () async {
+      final target = UploadTarget(
+        id: 'stops',
+        folder: 'S',
+        name: 'stops.bin',
+        size: 10,
+        modified: DateTime(2020),
+      );
+      for (final sent in [0, 5]) {
+        Stream<List<int>> content() async* {
+          if (sent > 0) yield List.filled(sent, 1);
+          throw const FriendlyException('It changed.');
+        }
+
+        await expectLater(
+          client.upload(target, 0, Clash.ask, content()),
+          throwsA(isA<FriendlyException>()),
+        );
+        await client.discardUpload(target);
+      }
+    });
+
     test('says that links are not copied', () async {
       await Link(p.join(pc.path, 'link')).create(pc.path);
       final result = await uploader(client)
