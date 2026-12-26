@@ -230,13 +230,12 @@ class Copier implements RunningCopy {
         'The copy was not identical, so it was discarded. The file is still '
         'on the phone.',
       );
-    } on ConnectionLostException {
-      rethrow;
-    } catch (_) {
-      // Windows only deletes files that nobody reads.
+    } catch (error) {
+      // Windows only deletes files that nobody reads. That also goes for a
+      // later try, so reading ends here in any case.
       stop.complete();
       await here.then<void>((_) {}, onError: (Object _) {});
-      await part.delete();
+      if (error is! ConnectionLostException) await part.delete();
       rethrow;
     }
   });

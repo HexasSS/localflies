@@ -340,7 +340,7 @@ class PhoneServer {
       case 'GET /v1/duplicates':
         return _reply(request, (await _duplicateStatus()).toJson());
       case 'POST /v1/duplicates/search':
-        await duplicates.start(_scanned().sameSize);
+        await duplicates.start(scanner);
         return _reply(request, (await _duplicateStatus()).toJson());
       case 'POST /v1/duplicates/cancel':
         duplicates.cancel();

@@ -294,6 +294,7 @@ class StorageScanner {
 
   ScanState get state => _job.state;
   DateTime? get finished => _job.finished;
+  Future<bool> get ended => _job.ended;
 
   /// Starts a scan, unless one is running.
   Future<void> start() async {

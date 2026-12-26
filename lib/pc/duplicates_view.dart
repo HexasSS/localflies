@@ -34,24 +34,16 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   String? _error;
   Timer? _poll;
 
-  /// A search waits for a new scan, to know about new files too.
-  bool _isScanning = false;
-
-  /// When the scan before that one ended.
-  DateTime? _lastScan;
-
   @override
   void initState() {
     super.initState();
     widget.state.changes.addListener(_refresh);
-    widget.scan.addListener(_onScan);
     _refresh();
   }
 
   @override
   void dispose() {
     widget.state.changes.removeListener(_refresh);
-    widget.scan.removeListener(_onScan);
     _poll?.cancel();
     _selection.dispose();
     super.dispose();
@@ -59,21 +51,11 @@ class _DuplicatesViewState extends State<DuplicatesView> {
 
   Future<void> _refresh() => _ask((client) => client.duplicates());
 
-  void _search() {
-    setState(() => _isScanning = true);
-    _lastScan = widget.scan.status?.finished;
-    widget.scan.start();
-  }
-
-  void _onScan() {
-    if (!_isScanning) return;
-    final status = widget.scan.status;
-    if (widget.scan.error == null && status?.state == ScanState.running) return;
-    setState(() => _isScanning = false);
-    // Without a new result, the scan was cancelled or failed.
-    if (widget.scan.error == null && status?.finished != _lastScan) {
-      _ask((client) => client.findDuplicates());
-    }
+  /// The phone scans first, and goes on when this page is closed.
+  Future<void> _search() async {
+    await _ask((client) => client.findDuplicates());
+    // The other pages show the new scan too.
+    if (mounted) await widget.scan.refresh();
   }
 
   Future<void> _cancel() => _ask((client) => client.cancelDuplicates());
@@ -163,18 +145,6 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     }
     final status = _status;
     if (status == null) return const Center(child: CircularProgressIndicator());
-    if (_isScanning) {
-      return const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Looking for new files first'),
-          ],
-        ),
-      );
-    }
     if (status.state == ScanState.running) return _searching(status);
     if (status.finished == null) return _firstSearch(status);
     return ListenableBuilder(
@@ -214,8 +184,10 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           ),
           const SizedBox(height: 16),
           Text(
-            'Comparing files: ${formatSize(status.bytesDone)} of '
-            '${formatSize(status.bytesTotal)}',
+            status.bytesTotal == 0
+                ? 'Looking for new files first'
+                : 'Comparing files: ${formatSize(status.bytesDone)} of '
+                      '${formatSize(status.bytesTotal)}',
           ),
           const SizedBox(height: 16),
           TextButton(onPressed: _cancel, child: const Text('Cancel')),

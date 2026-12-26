@@ -74,10 +74,6 @@ void main() {
   });
 
   Future<DuplicateStatus> search() async {
-    await client.scanStorage();
-    while ((await client.storageStatus()).state == ScanState.running) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
     var status = await client.findDuplicates();
     while (status.state == ScanState.running) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -192,9 +188,33 @@ void main() {
       expect(await onPhone('a.jpg').exists(), isTrue);
     });
 
-    test('need a scan and a paired PC', () async {
+    test('each search finds files that are new', () async {
       await put('a.jpg', 1);
-      await expectLater(client.findDuplicates(), refusedWith(409));
+      expect((await search()).groups, isEmpty);
+      await put('b.jpg', 1);
+      expect(paths(await search()).single, ['S/a.jpg', 'S/b.jpg']);
+    });
+
+    test(
+      'a search ends when its scan is cancelled, and can start again',
+      () async {
+        await put('a.jpg', 1);
+        await put('b.jpg', 1);
+        expect((await client.findDuplicates()).state, ScanState.running);
+        server.scanner.cancel();
+        await Future<void>.delayed(Duration.zero);
+        expect((await client.duplicates()).state, ScanState.failed);
+        expect((await search()).groups.length, 1);
+
+        await client.findDuplicates();
+        final cancelled = await client.cancelDuplicates();
+        // What was found before stays.
+        expect((cancelled.state, cancelled.groups.length), (ScanState.done, 1));
+      },
+    );
+
+    test('need a paired PC', () async {
+      await put('a.jpg', 1);
       final stranger = PcClient(
         PairedPhone(
           fingerprint: paired.fingerprint,

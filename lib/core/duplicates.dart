@@ -96,7 +96,8 @@ class DuplicateStatus {
   final ScanState state;
   final DateTime? finished;
 
-  /// How much of the files that may be equal was read.
+  /// How much of the files that may be equal was read. The total is 0 while the
+  /// scan before the search goes on.
   final int bytesDone;
   final int bytesTotal;
 
@@ -135,13 +136,34 @@ class DuplicateFinder {
     onResult: (found) => groups = found,
   );
 
-  ScanState get state => _job.state;
+  /// The scan that a search starts with is going on.
+  bool _isScanning = false;
+  int _run = 0;
+
+  ScanState get state => _isScanning ? ScanState.running : _job.state;
   DateTime? get finished => _job.finished;
 
-  /// Compares the files in each group of [sameSize], unless that is going on.
-  Future<void> start(List<List<RemoteEntry>> sameSize) async {
+  /// Scans with [scanner], to know about new files too, and then compares the
+  /// files that share their size. Does nothing while a search goes on.
+  Future<void> start(StorageScanner scanner) async {
     if (state == ScanState.running) return;
+    final run = ++_run;
+    _isScanning = true;
     bytesDone = 0;
+    bytesTotal = 0;
+    await scanner.start();
+    unawaited(_compareAfterScan(scanner, run));
+  }
+
+  Future<void> _compareAfterScan(StorageScanner scanner, int run) async {
+    final isComplete = await scanner.ended;
+    if (run != _run) return;
+    _isScanning = false;
+    if (!isComplete) {
+      _job.state = ScanState.failed;
+      return;
+    }
+    final sameSize = scanner.result!.sameSize;
     bytesTotal = sameSize.fold(
       0,
       (sum, files) => sum + files.length * files.first.size,
@@ -149,7 +171,12 @@ class DuplicateFinder {
     await _job.start(_find, (roots, sameSize));
   }
 
-  void cancel() => _job.cancel();
+  /// Stops a search. A scan that goes on is left to end.
+  void cancel() {
+    _run++;
+    _isScanning = false;
+    _job.cancel();
+  }
 }
 
 Future<void> _find(

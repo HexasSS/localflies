@@ -38,34 +38,33 @@ class _Phone extends PcClient {
     modified: DateTime(2025),
   );
 
-  var scans = 0;
+  var isSearching = false;
+  var fails = false;
 
   @override
-  Future<StorageStatus> storageStatus() async => StorageStatus(
-    state: ScanState.done,
-    finished: DateTime(2026, 1, 1, scans),
-  );
-
-  @override
-  Future<StorageStatus> scanStorage() {
-    scans++;
-    return storageStatus();
-  }
+  Future<StorageStatus> storageStatus() async =>
+      StorageStatus(state: ScanState.done, finished: DateTime(2026));
 
   @override
   Future<List<RemoteEntry>> list(String path) async => [];
 
   @override
-  Future<DuplicateStatus> duplicates() async => DuplicateStatus(
-    state: finished == null ? ScanState.none : ScanState.done,
-    finished: finished,
-    groups: finished == null ? [] : groups,
-    extra: FolderTotal(),
-  );
+  Future<DuplicateStatus> duplicates() async => fails
+      ? throw const FriendlyException('Lost.')
+      : DuplicateStatus(
+          state: isSearching
+              ? ScanState.running
+              : finished == null
+              ? ScanState.none
+              : ScanState.done,
+          finished: finished,
+          groups: finished == null ? [] : groups,
+          extra: FolderTotal(),
+        );
 
   @override
   Future<DuplicateStatus> findDuplicates() {
-    finished = DateTime(2026);
+    isSearching = true;
     return duplicates();
   }
 
@@ -89,7 +88,7 @@ void main() {
 
   setUp(() => phone = _Phone());
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> showSearching(WidgetTester tester) async {
     addTearDown(phone.close);
     state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = phone;
@@ -102,6 +101,12 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> show(WidgetTester tester) async {
+    await showSearching(tester);
     await tester.pumpAndSettle();
   }
 
@@ -192,9 +197,30 @@ void main() {
     await show(tester);
     expect(find.byType(Checkbox), findsNothing);
     await tester.tap(find.text('Find duplicates'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Looking for new files first'), findsOneWidget);
+
+    // The search goes on while another page is open.
+    await tester.pumpWidget(const SizedBox());
+    phone
+      ..isSearching = false
+      ..finished = DateTime(2026);
+    await show(tester);
+    expect(find.byType(Checkbox), findsNWidgets(3));
+  });
+
+  testWidgets('a poll that fails does not lose the search', (tester) async {
+    phone.isSearching = true;
+    await showSearching(tester);
+    phone.fails = true;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    phone
+      ..fails = false
+      ..isSearching = false;
+    await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    // It looks for new files first.
-    expect(phone.scans, 1);
     expect(find.byType(Checkbox), findsNWidgets(3));
   });
 }
