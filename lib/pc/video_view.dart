@@ -11,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/models.dart';
 import '../core/video_relay.dart';
 import 'pc_state.dart';
+import 'zoom.dart';
 
 Future<void>? _library;
 
@@ -32,10 +33,16 @@ Future<void> _loadVideoLibrary() async {
 
 /// Plays a video that stays on the phone.
 class VideoView extends StatefulWidget {
-  const VideoView({super.key, required this.state, required this.entry});
+  const VideoView({
+    super.key,
+    required this.state,
+    required this.entry,
+    required this.zoom,
+  });
 
   final PcState state;
   final RemoteEntry entry;
+  final ZoomController zoom;
 
   @override
   State<VideoView> createState() => _VideoViewState();
@@ -155,9 +162,12 @@ class _VideoViewState extends State<VideoView> {
     return Column(
       children: [
         Expanded(
-          child: GestureDetector(
-            onTap: player.playOrPause,
-            child: Video(controller: controller, controls: NoVideoControls),
+          child: ZoomArea(
+            zoom: widget.zoom,
+            child: GestureDetector(
+              onTap: player.playOrPause,
+              child: Video(controller: controller, controls: NoVideoControls),
+            ),
           ),
         ),
         // The arrow keys stay with the viewer, to change the video.

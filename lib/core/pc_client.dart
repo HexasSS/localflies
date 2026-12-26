@@ -544,6 +544,16 @@ class PcClient {
   Future<List<RemoteEntry>> _entries(String route, Map<String, String> query) =>
       _list('GET', route, 'entries', RemoteEntry.fromJson, query: query);
 
+  Future<FileDetails> details(String path) async {
+    final json = await _client.json(
+      'GET',
+      '/v1/details',
+      query: {'path': path},
+      headers: _auth,
+    );
+    return FileDetails.fromJson(json['details'] as Map<String, dynamic>);
+  }
+
   Future<Uint8List> thumbnail(String path, int size) async {
     final response = await _client.send(
       'GET',

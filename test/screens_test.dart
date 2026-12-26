@@ -1,4 +1,5 @@
-import 'dart:typed_data';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localfiles/core/models.dart';
@@ -127,6 +128,10 @@ class _Phone implements PcClient {
     trashed = [];
     return [for (final id in ids) ChangeResult(id)];
   }
+
+  @override
+  Future<FileDetails> details(String path) async =>
+      const FileDetails(width: 4000, height: 3000, camera: 'iQOO 12');
 
   @override
   Future<Uint8List> thumbnail(String path, int size) async =>
@@ -406,6 +411,39 @@ void main() {
     await press(tester, 'S');
     await tap(tester, 'Show as list');
     expect(find.byType(GridView), findsNothing);
+  });
+
+  testWidgets('a photo zooms, and the next one shows all of it', (
+    tester,
+  ) async {
+    await openViewer(tester, ['a.jpg', 'b.jpg']);
+    await tap(tester, 'Zoom in');
+    expect(find.text('150%'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.minus, character: '-');
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+
+    final middle = tester.getCenter(find.byType(InteractiveViewer));
+    await tester.tapAt(middle);
+    await tester.pump(kDoubleTapMinTime);
+    await tester.tapAt(middle);
+    await tester.pumpAndSettle();
+    expect(find.text('250%'), findsOneWidget);
+
+    await tap(tester, 'Next');
+    expect(find.text('100%'), findsOneWidget);
+  });
+
+  testWidgets('details show beside the file and follow it', (tester) async {
+    await openViewer(tester, ['a.jpg', 'b.jpg']);
+    await tap(tester, 'Show details');
+    expect(find.text('4000 × 3000 (12.0 MP)'), findsOneWidget);
+    expect(find.text('iQOO 12'), findsOneWidget);
+    await tap(tester, 'Next');
+    expect(find.widgetWithText(SelectionArea, 'b.jpg'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyI, character: 'i');
+    await tester.pumpAndSettle();
+    expect(find.text('iQOO 12'), findsNothing);
   });
 
   testWidgets('a folder named like a photo stays out of the viewer', (

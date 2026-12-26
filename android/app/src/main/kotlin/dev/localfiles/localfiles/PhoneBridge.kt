@@ -9,7 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.media.ExifInterface
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.media.ThumbnailUtils
 import android.net.Uri
@@ -33,6 +36,10 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
@@ -115,6 +122,9 @@ object PhoneBridge {
             }
             "albums" -> background(result) { albums(call.argument<String>("kind")!!) }
             "scan" -> scan(call.arguments<List<String>>()!!, result)
+            "details" -> background(result) {
+                details(File(call.argument<String>("path")!!))
+            }
             "thumbnail" -> background(result) {
                 thumbnail(File(call.argument<String>("path")!!), call.argument<Int>("size")!!)
             }
@@ -339,6 +349,94 @@ object PhoneBridge {
         )?.use { cursor ->
             while (cursor.moveToNext()) onRow(cursor)
         }
+    }
+
+    /** What a photo or video says about itself, as far as it can be read. */
+    private fun details(file: File): Map<String, Any> {
+        val type = MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.extension.lowercase()) ?: return emptyMap()
+        val found = mutableMapOf<String, Any?>()
+        try {
+            if (type.startsWith("image/")) imageDetails(file, found)
+            if (type.startsWith("video/")) videoDetails(file, found)
+        } catch (_: Exception) {
+            // A damaged file still has what was read before the damage.
+        }
+        @Suppress("UNCHECKED_CAST")
+        return found.filterValues { it != null } as Map<String, Any>
+    }
+
+    private fun imageDetails(file: File, found: MutableMap<String, Any?>) {
+        val exif = ExifInterface(file.path)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            // Orientations 5 to 8 show the picture on its side.
+            val turned = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) in 5..8
+            found["width"] = if (turned) bounds.outHeight else bounds.outWidth
+            found["height"] = if (turned) bounds.outWidth else bounds.outHeight
+        }
+        found["taken"] = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.let {
+            SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+                .parse(it, ParsePosition(0))?.time
+        }
+        found["camera"] = camera(
+            exif.getAttribute(ExifInterface.TAG_MAKE),
+            exif.getAttribute(ExifInterface.TAG_MODEL),
+        )
+        fun number(tag: String) = exif.getAttributeDouble(tag, 0.0).takeIf { it > 0 }
+        found["aperture"] = number(ExifInterface.TAG_F_NUMBER)
+        found["exposure"] = number(ExifInterface.TAG_EXPOSURE_TIME)
+        found["focalLength"] = number(ExifInterface.TAG_FOCAL_LENGTH)
+        found["iso"] = exif.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, 0)
+            .takeIf { it > 0 }
+        val place = FloatArray(2)
+        if (exif.getLatLong(place)) place(found, place[0].toDouble(), place[1].toDouble())
+    }
+
+    private fun videoDetails(file: File, found: MutableMap<String, Any?>) {
+        val video = MediaMetadataRetriever()
+        try {
+            video.setDataSource(file.path)
+            fun text(key: Int) = video.extractMetadata(key)
+            val width = text(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val height = text(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rotation = text(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+            val turned = rotation == "90" || rotation == "270"
+            found["width"] = if (turned) height else width
+            found["height"] = if (turned) width else height
+            found["duration"] =
+                text(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            // Given in UTC, as 20261226T164700.000Z. Some cameras leave 1904.
+            found["taken"] = text(MediaMetadataRetriever.METADATA_KEY_DATE)?.let {
+                val format = SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US)
+                format.timeZone = TimeZone.getTimeZone("UTC")
+                format.parse(it, ParsePosition(0))?.time?.takeIf { time -> time > 0 }
+            }
+            // Given as +37.4220-122.0840/
+            text(MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                ?.let { Regex("([+-][0-9.]+)([+-][0-9.]+)").find(it) }
+                ?.let {
+                    val (latitude, longitude) = it.destructured
+                    place(found, latitude.toDouble(), longitude.toDouble())
+                }
+        } finally {
+            video.release()
+        }
+    }
+
+    private fun camera(make: String?, model: String?): String? {
+        val maker = make?.trim().orEmpty()
+        val name = model?.trim().orEmpty()
+        val full = if (name.startsWith(maker, ignoreCase = true)) name else "$maker $name"
+        return full.trim().ifEmpty { null }
+    }
+
+    /** Both zero is what a file says when the place was taken out of it. */
+    private fun place(found: MutableMap<String, Any?>, latitude: Double, longitude: Double) {
+        if (latitude == 0.0 && longitude == 0.0) return
+        found["latitude"] = latitude
+        found["longitude"] = longitude
     }
 
     private fun thumbnail(file: File, size: Int): ByteArray? {
