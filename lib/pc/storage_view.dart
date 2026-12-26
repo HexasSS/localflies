@@ -172,7 +172,13 @@ class _StorageViewState extends State<StorageView> {
       for (final other in all)
         if (other.isPicture || other.isMovie) other,
     ];
-    showViewer(context, widget.state, viewable, viewable.indexOf(file));
+    showViewer(
+      context,
+      widget.state,
+      widget.selection,
+      viewable,
+      viewable.indexOf(file),
+    );
   }
 
   @override

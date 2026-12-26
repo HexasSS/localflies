@@ -84,6 +84,7 @@ class _Phone implements PcClient {
       for (final path in paths)
         ChangeResult(
           path,
+          newPath: '$folder/${path.split('/').last}',
           clash: clash == Clash.ask && taken.contains(path.split('/').last),
         ),
     ];
@@ -259,6 +260,32 @@ void main() {
     expect(find.text('1 March 2026'), findsNothing);
   });
 
+  testWidgets('photos after a page of files that are gone still show', (
+    tester,
+  ) async {
+    await open(tester, 'Files');
+    phone.photos = [
+      for (var i = 0; i < 200; i++)
+        const RemoteEntry(path: '', isFolder: false),
+      RemoteEntry(
+        path: 'S/a.jpg',
+        isFolder: false,
+        taken: DateTime(2026, 3, 1),
+      ),
+    ];
+    await press(tester, 'Photos');
+    await press(tester, 'Oldest first');
+    expect(find.text('1 March 2026'), findsOneWidget);
+  });
+
+  testWidgets('files outside the shared storage are explained', (tester) async {
+    await open(tester, 'Files');
+    phone.photos = [const RemoteEntry(path: '', isFolder: false, size: 5)];
+    await press(tester, 'Photos');
+    await press(tester, 'Oldest first');
+    expect(find.textContaining('cannot reach'), findsOneWidget);
+  });
+
   testWidgets('a taken name asks for another one', (tester) async {
     await openStorage(tester);
     phone.taken.add('b.txt');
@@ -379,5 +406,69 @@ void main() {
     await press(tester, 'S');
     await tap(tester, 'Show as list');
     expect(find.byType(GridView), findsNothing);
+  });
+
+  testWidgets('a folder named like a photo stays out of the viewer', (
+    tester,
+  ) async {
+    await open(tester, 'Trash');
+    phone.folders['S'] = [
+      const RemoteEntry(path: 'S/Trip.jpg', isFolder: true),
+      picture('a.jpg'),
+    ];
+    await press(tester, 'Files');
+    await press(tester, 'S');
+    await press(tester, 'a.jpg');
+    final previous = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.chevron_left),
+    );
+    expect(previous.onPressed, isNull);
+  });
+
+  testWidgets('what leaves in the viewer is no longer selected', (
+    tester,
+  ) async {
+    await open(tester, 'Trash');
+    phone.folders['S'] = [picture('a.jpg'), picture('b.jpg')];
+    await press(tester, 'Files');
+    await press(tester, 'S');
+    await select(tester, ['a.jpg', 'b.jpg']);
+    await press(tester, 'a.jpg');
+    await tap(tester, 'Delete');
+    await press(tester, 'Move to trash');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+  });
+
+  testWidgets('a replaced file leaves the viewer with the moved one', (
+    tester,
+  ) async {
+    await open(tester, 'Files');
+    phone
+      ..photos = [
+        for (final path in ['S/a.jpg', 'S/Album/a.jpg', 'S/b.jpg'])
+          RemoteEntry(path: path, isFolder: false, taken: DateTime(2026, 3, 1)),
+      ]
+      ..folders['S/Album'] = []
+      ..folders['']!.add(const RemoteEntry(path: 'S/Album', isFolder: true))
+      ..taken.add('a.jpg');
+    await press(tester, 'Photos');
+    await press(tester, 'Oldest first');
+    await tester.tap(find.bySemanticsLabel('a.jpg').first);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Move');
+    await press(tester, 'Album');
+    await press(tester, 'Move here');
+    await press(tester, 'Replace it');
+    expect(find.widgetWithText(AppBar, 'b.jpg'), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.chevron_left),
+          )
+          .onPressed,
+      isNull,
+    );
   });
 }

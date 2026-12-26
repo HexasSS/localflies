@@ -167,6 +167,13 @@ void main() {
       ]);
       expect((await client.largestFiles()).first.name, 'b.mp4');
       expect((await client.largestFiles(FileKind.photo)).length, 2);
+
+      final biggest = (await client.largestFiles()).first;
+      await client.trash([biggest.path]);
+      expect(
+        (await client.largestFiles()).map((file) => file.path),
+        isNot(contains(biggest.path)),
+      );
     });
 
     test('folders are refused before a scan and outside the share', () async {

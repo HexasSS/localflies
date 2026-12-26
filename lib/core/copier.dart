@@ -238,3 +238,17 @@ class Copier implements RunningCopy {
 
   void _report() => onProgress?.call(progress);
 }
+
+/// Safe Windows names for files that go to one folder. A name that is already
+/// used gets a number. Windows ignores case.
+List<String> distinctNames(Iterable<String> names) {
+  final used = <String>{};
+  return [
+    for (final name in names.map(safeWindowsName))
+      [
+        name,
+        for (var i = 1; i <= used.length; i++)
+          '${p.basenameWithoutExtension(name)} ($i)${p.extension(name)}',
+      ].firstWhere((candidate) => used.add(candidate.toLowerCase())),
+  ];
+}

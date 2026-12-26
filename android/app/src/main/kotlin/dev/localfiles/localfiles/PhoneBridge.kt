@@ -19,7 +19,9 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.os.StatFs
+import android.os.UserManager
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
@@ -44,11 +46,20 @@ object PhoneBridge {
     private const val TAKEN =
         "COALESCE(${FileColumns.DATE_TAKEN}, ${FileColumns.DATE_MODIFIED} * 1000)"
 
+    private const val CLONED = "Cloned apps"
+
+    /** Phone makers give the user that runs cloned apps this number. */
+    private const val USUAL_CLONE_USER = 999
+
     var activity: Activity? = null
     private var notificationsResult: MethodChannel.Result? = null
     private val main = Handler(Looper.getMainLooper())
     private val workers = Executors.newFixedThreadPool(4)
     private lateinit var context: Context
+
+    /** The last list of albums by kind, with the state of the index it is from. */
+    private val knownAlbums =
+        mutableMapOf<String, Pair<Map<String, Pair<String, Long>>, List<Map<String, Any?>>>>()
     private var channel: MethodChannel? = null
 
     fun attach(applicationContext: Context, engine: FlutterEngine) {
@@ -189,12 +200,29 @@ object PhoneBridge {
             while (name in roots) name = "$label ${number++}"
             roots[name] = directory.path
         }
+        clonedStorage()?.let { roots[CLONED] = it.path }
         return roots
+    }
+
+    /**
+     * Where a cloned app, such as a second WhatsApp, keeps its files. The photo
+     * index lists them, but they are outside the internal storage. Null when there
+     * is none or Android does not let this app read it.
+     */
+    private fun clonedStorage(): File? {
+        val users = context.getSystemService(UserManager::class.java).userProfiles
+            .filter { it != Process.myUserHandle() }
+            .map { it.hashCode() } // The number of the user, as in the path.
+        val all = Environment.getExternalStorageDirectory().parentFile ?: return null
+        return (users + USUAL_CLONE_USER).distinct()
+            .map { File(all, "$it") }
+            .firstOrNull { !it.list().isNullOrEmpty() }
     }
 
     /** Total and free bytes of each root. */
     private fun space(): Map<String, List<Long>> = buildMap {
         for ((name, path) in roots()) {
+            if (name == CLONED) continue // Part of the internal storage.
             // A memory card can be pulled out at any moment.
             val stat = runCatching { StatFs(path) }.getOrNull() ?: continue
             put(name, listOf(stat.totalBytes, stat.availableBytes))
@@ -234,17 +262,30 @@ object PhoneBridge {
     }
 
     /** Every folder with photos or videos. The newest item is its cover. */
+    @Synchronized // A second request waits for the first and uses its answer.
     private fun albums(kind: String): List<Map<String, Any?>> {
+        // Changes whenever anything in the index does.
+        val state = MediaStore.getExternalVolumeNames(context).associateWith {
+            MediaStore.getVersion(context, it) to MediaStore.getGeneration(context, it)
+        }
+        knownAlbums[kind]?.let { (at, albums) -> if (at == state) return albums }
+        return readAlbums(kind).also { knownAlbums[kind] = state to it }
+    }
+
+    private fun readAlbums(kind: String): List<Map<String, Any?>> {
         class Found(val name: String, val cover: Map<String, Any?>, var count: Int = 0)
 
         val albums = linkedMapOf<String, Found>()
         queryMedia(kind, "", Bundle()) { cursor ->
             val id = cursor.getString(4) ?: return@queryMedia
-            // The index can be behind: a deleted file must not count or be a cover.
-            if (!File(cursor.getString(0)).exists()) return@queryMedia
-            albums.getOrPut(id) {
+            val album = albums[id] ?: run {
+                // The index can be behind: a deleted file must not be the cover.
+                // Checking every file would take seconds on a full phone.
+                if (!File(cursor.getString(0)).exists()) return@queryMedia
                 Found(cursor.getString(5) ?: "Internal storage", mediaRow(cursor))
-            }.count++
+                    .also { albums[id] = it }
+            }
+            album.count++
         }
         return albums.map { (id, album) ->
             mapOf(

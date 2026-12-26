@@ -50,22 +50,27 @@ class RemoteEntry {
 
   String get name => path.split('/').last;
 
-  bool get isPicture => const {
-    'jpg',
-    'jpeg',
-    'png',
-    'gif',
-    'webp',
-    'bmp',
-    'heic',
-    'heif',
-    'avif',
-    'dng', //
-  }.contains(_extension);
+  bool get isPicture =>
+      !isFolder &&
+      const {
+        'jpg',
+        'jpeg',
+        'png',
+        'gif',
+        'webp',
+        'bmp',
+        'heic',
+        'heif',
+        'avif',
+        'dng', //
+      }.contains(_extension);
 
   bool get isMovie =>
-      isVideo ||
-      const {'mp4', 'mkv', 'webm', 'mov', '3gp', 'avi'}.contains(_extension);
+      !isFolder &&
+      (isVideo ||
+          const {
+            'mp4', 'mkv', 'webm', 'mov', '3gp', 'avi', //
+          }.contains(_extension));
 
   String get _extension =>
       name.contains('.') ? name.split('.').last.toLowerCase() : '';

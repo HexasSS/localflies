@@ -31,17 +31,20 @@ Future<void> copyToComputer(
   if (state.copier != null) return;
   final items = selection.items;
   final messenger = ScaffoldMessenger.of(context);
+  // The viewer can be closed while the copy runs. Questions and failures must
+  // still reach the person, so they are shown from the window itself.
+  final window = Navigator.of(context, rootNavigator: true).context;
   final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
-  if (folder == null || !context.mounted || state.copier != null) return;
+  if (folder == null || !window.mounted || state.copier != null) return;
   Clash? forAll;
   String message;
   var showFolder = true;
   try {
     final result = await state.copy(items, folder, (path) async {
       if (forAll case final answer?) return answer;
-      if (!context.mounted) return Clash.skip;
+      if (!window.mounted) return Clash.skip;
       final (answer, all) = await askClash(
-        context,
+        window,
         name: p.basename(path),
         question: 'What should happen to the file on this computer?',
       );
@@ -50,8 +53,8 @@ Future<void> copyToComputer(
     });
     selection.clear();
     message = copySummary(result);
-    if (result.failed.isNotEmpty && context.mounted) {
-      await showFailures(context, 'Some files were not copied', result.failed);
+    if (result.failed.isNotEmpty && window.mounted) {
+      await showFailures(window, 'Some files were not copied', result.failed);
     }
   } on CopyCancelled {
     message = 'Copy cancelled. Files that were finished are kept.';
@@ -79,8 +82,8 @@ Future<void> _openFolder(String folder) async {
   await Process.start(command, [folder], mode: ProcessStartMode.detached);
 }
 
-/// The items that left their place.
-Future<List<String>> moveSelected(
+/// What left its place.
+Future<List<ChangeResult>> moveSelected(
   BuildContext context,
   PcState state,
   Selection selection,
@@ -174,9 +177,9 @@ Future<List<String>> moveSelected(
   return _moved(results);
 }
 
-List<String> _moved(List<ChangeResult> results) => [
+List<ChangeResult> _moved(List<ChangeResult> results) => [
   for (final result in results)
-    if (result.isDone && result.newPath != result.path) result.path,
+    if (result.isDone && result.newPath != result.path) result,
 ];
 
 /// The new path, or null when the item keeps its name.

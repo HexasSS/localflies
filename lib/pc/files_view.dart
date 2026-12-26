@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/models.dart';
 import 'actions.dart';
 import 'browser.dart';
+import 'drag_drop.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
 import 'thumbnail.dart';
@@ -75,7 +76,13 @@ class _FilesViewState extends State<FilesView> {
         for (final other in _entries!)
           if (other.isPicture || other.isMovie) other,
       ];
-      showViewer(context, widget.state, viewable, viewable.indexOf(entry));
+      showViewer(
+        context,
+        widget.state,
+        widget.selection,
+        viewable,
+        viewable.indexOf(entry),
+      );
     } else {
       widget.selection.toggle(entry);
     }
@@ -118,7 +125,16 @@ class _FilesViewState extends State<FilesView> {
           ],
         ),
       ),
-      Expanded(child: _content()),
+      Expanded(
+        child: DropIn(
+          label: 'Copy to ${_path.split('/').last}',
+          // The phone's storage as a whole is no place to put files.
+          onDrop: _path.isEmpty
+              ? null
+              : (paths) => copyToPhone(context, widget.state, paths, _path),
+          child: _content(),
+        ),
+      ),
     ],
   );
 
@@ -146,7 +162,8 @@ class _FilesViewState extends State<FilesView> {
                 childAspectRatio: 0.85,
               ),
               itemCount: entries.length,
-              itemBuilder: (context, index) => _tile(entries[index]),
+              itemBuilder: (context, index) =>
+                  _draggable(entries[index], _thumbnail(entries[index])),
             )
           : ListView.builder(
               itemExtent: 56,
@@ -157,7 +174,7 @@ class _FilesViewState extends State<FilesView> {
   }
 
   /// One item among the thumbnails.
-  Widget _tile(RemoteEntry entry) {
+  Widget _thumbnail(RemoteEntry entry) {
     final colors = Theme.of(context).colorScheme;
     final selected = widget.selection.contains(entry);
     return Material(
@@ -239,7 +256,16 @@ class _FilesViewState extends State<FilesView> {
     onChanged: (_) => widget.selection.toggle(entry),
   );
 
-  Widget _row(RemoteEntry entry) => ListTile(
+  Widget _row(RemoteEntry entry) => _draggable(entry, _listTile(entry));
+
+  Widget _draggable(RemoteEntry entry, Widget child) => DragOut(
+    state: widget.state,
+    selection: widget.selection,
+    entry: entry,
+    child: child,
+  );
+
+  Widget _listTile(RemoteEntry entry) => ListTile(
     selected: widget.selection.contains(entry),
     leading: Row(
       mainAxisSize: MainAxisSize.min,

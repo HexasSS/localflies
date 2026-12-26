@@ -117,6 +117,8 @@ class PhoneState extends ChangeNotifier {
       await _refreshAddresses();
       await _channel.invokeMethod('startService');
       isSharing = true;
+      // Reads the albums now, so that the PC does not wait for them later.
+      _albums(tree, MediaKind.all).ignore();
       _addressTimer = Timer.periodic(
         const Duration(seconds: 15),
         (_) => _refreshAddresses(),

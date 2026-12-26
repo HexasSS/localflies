@@ -129,7 +129,8 @@ class _PinnedClient {
       if (!_wrongPhone) rethrow;
       throw const ConnectionLostException(
         'Another device answered instead of your phone, so the connection was '
-        'stopped.',
+        'stopped. If you installed the phone app again, choose "Forget this '
+        'phone" and pair again.',
       );
     } on TimeoutException {
       request?.abort();

@@ -5,6 +5,7 @@ import '../core/models.dart';
 import 'actions.dart';
 import 'albums_view.dart';
 import 'browser.dart';
+import 'drag_drop.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
 import 'video_view.dart';
@@ -59,6 +60,9 @@ class _PhotosViewState extends State<PhotosView> {
   bool _complete = false;
   String? _error;
 
+  /// Why nothing shows although the phone lists files here.
+  String? _missing;
+
   /// A reload after a change failed, so what is shown is from before it.
   bool _stale = false;
 
@@ -84,6 +88,7 @@ class _PhotosViewState extends State<PhotosView> {
     _loading = false;
     _stale = false;
     _days.clear();
+    _missing = null;
     _seen.clear();
     _offset = 0;
     _complete = false;
@@ -100,7 +105,7 @@ class _PhotosViewState extends State<PhotosView> {
     final entries = <RemoteEntry>[];
     var complete = false;
     try {
-      while (!complete && entries.length < wanted) {
+      while (!complete && (entries.length < wanted || !entries.any(_isThere))) {
         final page = await widget.state.ask(
           (client) =>
               client.media(filter, offset: entries.length, limit: _pageSize),
@@ -124,6 +129,7 @@ class _PhotosViewState extends State<PhotosView> {
     }
     setState(() {
       _days.clear();
+      _missing = null;
       _seen.clear();
       _offset = entries.length;
       _complete = complete;
@@ -134,10 +140,21 @@ class _PhotosViewState extends State<PhotosView> {
     });
   }
 
+  /// The phone's index can still list files that are gone, without a path.
+  static bool _isThere(RemoteEntry entry) => entry.path.isNotEmpty;
+
   void _add(List<RemoteEntry> page) {
+    final missing = page.where((entry) => !_isThere(entry));
+    if (missing.isNotEmpty) {
+      _missing = missing.any((entry) => entry.size > 0)
+          ? 'These files are in a part of the phone that localfiles cannot '
+                'reach.'
+          : "The phone's photo list still has $_offset items here, but the "
+                'files are gone.';
+    }
     for (final entry in page) {
       // A new photo shifts the pages, so an entry can arrive twice.
-      if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
+      if (!_isThere(entry) || !_seen.add(entry.path)) continue;
       final taken = entry.taken ?? entry.modified ?? DateTime(1970);
       final day = DateTime(taken.year, taken.month, taken.day);
       (_days[day] ??= []).add(entry);
@@ -152,13 +169,17 @@ class _PhotosViewState extends State<PhotosView> {
       _error = null;
     });
     try {
-      final page = await widget.state.ask(
-        (client) => client.media(_filter, offset: _offset, limit: _pageSize),
-      );
-      if (!mounted || generation != _generation) return;
-      _offset += page.length;
-      _complete = page.length < _pageSize;
-      _add(page);
+      List<RemoteEntry> page;
+      do {
+        page = await widget.state.ask(
+          (client) => client.media(_filter, offset: _offset, limit: _pageSize),
+        );
+        if (!mounted || generation != _generation) return;
+        _offset += page.length;
+        _complete = page.length < _pageSize;
+        _add(page);
+        // A page with nothing to show would look like the end.
+      } while (!_complete && !page.any(_isThere));
     } catch (error) {
       if (generation == _generation) _error = explain(error);
     } finally {
@@ -308,6 +329,7 @@ class _PhotosViewState extends State<PhotosView> {
       return LoadError(
         message:
             _error ??
+            _missing ??
             switch (_kind) {
               MediaKind.all => 'There are no photos or videos here.',
               MediaKind.photos => 'There are no photos here.',
@@ -345,15 +367,21 @@ class _PhotosViewState extends State<PhotosView> {
                   crossAxisSpacing: 6,
                 ),
                 itemCount: entries.length,
-                itemBuilder: (context, index) => _PhotoTile(
+                itemBuilder: (context, index) => DragOut(
                   state: widget.state,
                   selection: widget.selection,
                   entry: entries[index],
-                  onOpen: () => showViewer(
-                    context,
-                    widget.state,
-                    all,
-                    all.indexOf(entries[index]),
+                  child: _PhotoTile(
+                    state: widget.state,
+                    selection: widget.selection,
+                    entry: entries[index],
+                    onOpen: () => showViewer(
+                      context,
+                      widget.state,
+                      widget.selection,
+                      all,
+                      all.indexOf(entries[index]),
+                    ),
                   ),
                 ),
               ),
@@ -456,23 +484,33 @@ class _PhotoTile extends StatelessWidget {
 Future<void> showViewer(
   BuildContext context,
   PcState state,
+  Selection selection,
   List<RemoteEntry> entries,
   int index,
 ) => Navigator.push(
   context,
   MaterialPageRoute<void>(
-    builder: (_) => _Viewer(state: state, entries: entries, start: index),
+    builder: (_) => _Viewer(
+      state: state,
+      selection: selection,
+      entries: entries,
+      start: index,
+    ),
   ),
 );
 
 class _Viewer extends StatefulWidget {
   const _Viewer({
     required this.state,
+    required this.selection,
     required this.entries,
     required this.start,
   });
 
   final PcState state;
+
+  /// What is ticked in the page below.
+  final Selection selection;
   final List<RemoteEntry> entries;
   final int start;
 
@@ -490,28 +528,38 @@ class _ViewerState extends State<_Viewer> {
   /// The actions of the grids, for the one file that is open.
   Selection get _open => Selection()..toggle(_entries[_index]);
 
-  Future<void> _moveToFolder() async =>
-      _remove(await moveSelected(context, widget.state, _open));
+  Future<void> _moveToFolder() async {
+    final moved = await moveSelected(context, widget.state, _open);
+    // Where something moved to, a file that was replaced may still be listed.
+    _remove([
+      for (final result in moved) ...[result.path, ?result.newPath],
+    ]);
+  }
 
   Future<void> _trash() async =>
       _remove(await trashSelected(context, widget.state, _open));
 
   /// Goes on to the next file when this one has left, and closes after the last.
-  void _remove(List<String> gone) {
-    if (!mounted || gone.isEmpty) return;
-    final index = _entries.indexWhere((entry) => gone.contains(entry.path));
-    if (index < 0) return;
-    if (_entries.length == 1) return Navigator.pop(context);
+  void _remove(List<String> paths) {
+    if (paths.isEmpty) return;
+    widget.selection.drop(paths);
+    if (!mounted) return;
+    final gone = {for (final path in paths) path.toLowerCase()};
+    bool isGone(RemoteEntry entry) => gone.contains(entry.path.toLowerCase());
+    if (_entries.every(isGone)) return Navigator.pop(context);
+    final before = _entries.take(_index).where(isGone).length;
     setState(() {
-      _entries.removeAt(index);
-      _index = index.clamp(0, _entries.length - 1);
+      _entries.removeWhere(isGone);
+      _index = (_index - before).clamp(0, _entries.length - 1);
     });
   }
 
   Future<void> _rename() async {
     final old = _entries[_index];
     final path = await renameSelected(context, widget.state, _open);
-    if (!mounted || path == null) return;
+    if (path == null) return;
+    widget.selection.drop([old.path]);
+    if (!mounted) return;
     final index = _entries.indexOf(old);
     if (index >= 0) setState(() => _entries[index] = old.at(path));
   }

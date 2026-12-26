@@ -89,7 +89,7 @@ void main() {
     },
   );
 
-  test('a change is answered once the index has followed', () async {
+  test('photos are listed once the index has followed a change', () async {
     final indexed = Completer<void>();
     final slow = PhoneServer(
       identity: identity,
@@ -109,11 +109,12 @@ void main() {
     });
 
     var answered = false;
-    final change = other.trash(['S/a/one.txt']).then((_) => answered = true);
+    await other.trash(['S/a/one.txt']);
+    final photos = other.media(MediaFilter()).then((_) => answered = true);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(answered, isFalse);
     indexed.complete();
-    await change;
+    await photos;
     expect(answered, isTrue);
   });
 
