@@ -1,0 +1,223 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+
+import 'background_job.dart';
+import 'cleaning.dart';
+import 'models.dart';
+import 'shared_tree.dart';
+import 'storage_scan.dart';
+
+/// The SHA-256 of a file's content.
+Future<String> hashFile(String path) => Isolate.run(() => _hash(File(path)));
+
+Future<String> _hash(File file, [void Function(int bytes)? onRead]) async {
+  final digest = await sha256
+      .bind(
+        file.openRead().map((chunk) {
+          onRead?.call(chunk.length);
+          return chunk;
+        }),
+      )
+      .first;
+  return '$digest';
+}
+
+/// How far the search for duplicates is, and what it found.
+class DuplicateStatus {
+  const DuplicateStatus({
+    required this.state,
+    this.finished,
+    this.bytesDone = 0,
+    this.bytesTotal = 0,
+    this.groups = const [],
+    required this.extra,
+  });
+
+  factory DuplicateStatus.fromJson(Map<String, dynamic> json) =>
+      DuplicateStatus(
+        state: ScanState.values.byName(json['state'] as String),
+        finished: switch (json['finished']) {
+          final int time => DateTime.fromMillisecondsSinceEpoch(time),
+          _ => null,
+        },
+        bytesDone: json['bytesDone'] as int,
+        bytesTotal: json['bytesTotal'] as int,
+        groups: [
+          for (final group in json['groups'] as List)
+            [
+              for (final file in group as List)
+                RemoteEntry.fromJson(file as Map<String, dynamic>),
+            ],
+        ],
+        extra: FolderTotal.fromJson(json['extra'] as Map<String, dynamic>),
+      );
+
+  /// How many groups are sent at most.
+  static const mostGroups = 500;
+
+  final ScanState state;
+  final DateTime? finished;
+
+  /// How much of the files that may be equal was read.
+  final int bytesDone;
+  final int bytesTotal;
+
+  /// Files with the same content, the ones that take the most space first. In
+  /// each group, the file that is best kept comes first.
+  final List<List<RemoteEntry>> groups;
+
+  /// What could go in all groups together, also the ones that are not sent.
+  final FolderTotal extra;
+
+  Map<String, dynamic> toJson() => {
+    'state': state.name,
+    'finished': finished?.millisecondsSinceEpoch,
+    'bytesDone': bytesDone,
+    'bytesTotal': bytesTotal,
+    'groups': groups,
+    'extra': extra,
+  };
+}
+
+/// Finds files with exactly the same content. It only reads.
+class DuplicateFinder {
+  DuplicateFinder(this.roots);
+
+  /// Display name to absolute folder path.
+  final Map<String, String> roots;
+
+  int bytesDone = 0;
+  int bytesTotal = 0;
+
+  /// What the last complete search found.
+  List<List<RemoteEntry>> groups = const [];
+
+  late final _job = BackgroundJob<int, List<List<RemoteEntry>>>(
+    onProgress: (bytes) => bytesDone = bytes,
+    onResult: (found) => groups = found,
+  );
+
+  ScanState get state => _job.state;
+  DateTime? get finished => _job.finished;
+
+  /// Compares the files in each group of [sameSize], unless that is going on.
+  Future<void> start(List<List<RemoteEntry>> sameSize) async {
+    if (state == ScanState.running) return;
+    bytesDone = 0;
+    bytesTotal = sameSize.fold(
+      0,
+      (sum, files) => sum + files.length * files.first.size,
+    );
+    await _job.start(_find, (roots, sameSize));
+  }
+
+  void cancel() => _job.cancel();
+}
+
+Future<void> _find(
+  (SendPort, (Map<String, String>, List<List<RemoteEntry>>)) job,
+) async {
+  final (port, (roots, sameSize)) = job;
+  final found = await findDuplicates(SharedTree(roots), sameSize, port.send);
+  Isolate.exit(port, found);
+}
+
+/// Splits each group of files with one size into groups with one content.
+Future<List<List<RemoteEntry>>> findDuplicates(
+  SharedTree tree,
+  List<List<RemoteEntry>> sameSize, [
+  void Function(int bytes)? onProgress,
+]) async {
+  final sinceReport = Stopwatch()..start();
+  final found = <List<RemoteEntry>>[];
+  var finished = 0;
+  for (final files in sameSize) {
+    var read = 0;
+    final size = files.first.size;
+    // Most files that only share their size already differ at the start or the
+    // end, so few are read completely.
+    for (final alike in await _split(tree, files, _ends)) {
+      found.addAll(
+        await _split(
+          tree,
+          alike,
+          (file) => _hash(file, (bytes) {
+            read += bytes;
+            if (sinceReport.elapsedMilliseconds < 200) return;
+            sinceReport.reset();
+            onProgress?.call(finished + read);
+          }),
+        ),
+      );
+    }
+    finished += files.length * size;
+  }
+  for (final group in found) {
+    group.sort(_bestKept);
+  }
+  int extra(List<RemoteEntry> group) => (group.length - 1) * group.first.size;
+  return found..sort((a, b) => extra(b).compareTo(extra(a)));
+}
+
+/// The files that share a [fingerprint] with another one. Files that changed
+/// since the scan or cannot be read are left out.
+Future<List<List<RemoteEntry>>> _split(
+  SharedTree tree,
+  List<RemoteEntry> files,
+  Future<String> Function(File) fingerprint,
+) async {
+  final groups = <String, List<RemoteEntry>>{};
+  for (final entry in files) {
+    try {
+      final file = File(await tree.resolve(entry.path));
+      final print = await fingerprint(file);
+      // Checked last, so that a change while reading is noticed too.
+      if (!await tree.isUnchanged(entry)) continue;
+      (groups[print] ??= []).add(entry);
+    } on FriendlyException {
+      // Removed since the scan.
+    } on FileSystemException {
+      // Unreadable files are not known to be equal.
+    }
+  }
+  return [
+    for (final group in groups.values)
+      if (group.length > 1) group,
+  ];
+}
+
+Future<String> _ends(File file) async {
+  const part = 1 << 16;
+  final open = await file.open();
+  try {
+    final start = await open.read(part);
+    await open.setPosition(max(0, await open.length() - part));
+    return '${sha256.convert([...start, ...await open.read(part)])}';
+  } finally {
+    await open.close();
+  }
+}
+
+/// Camera files first, then others, downloads and WhatsApp last. Of those, the
+/// oldest is most likely the original.
+int _bestKept(RemoteEntry a, RemoteEntry b) {
+  int place(RemoteEntry file) => switch (foldersOf(file.path)) {
+    final folders when isWhatsApp(folders) => 3,
+    ['download' || 'downloads', ...] => 2,
+    ['dcim', ...] => 0,
+    _ => 1,
+  };
+  int time(RemoteEntry file) => file.modified?.millisecondsSinceEpoch ?? 0;
+  for (final order in [
+    place(a).compareTo(place(b)),
+    time(a).compareTo(time(b)),
+    a.path.length.compareTo(b.path.length),
+  ]) {
+    if (order != 0) return order;
+  }
+  return a.path.compareTo(b.path);
+}

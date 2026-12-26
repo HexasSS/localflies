@@ -167,7 +167,7 @@ Future<List<ChangeResult>> moveSelected(
     _say(messenger, problem);
     return const [];
   }
-  await _report(
+  await reportChanges(
     context,
     messenger,
     results,
@@ -266,7 +266,7 @@ Future<List<String>> trashSelected(
     );
     selection.clear();
     if (context.mounted) {
-      await _report(context, messenger, results, 'Moved to trash:');
+      await reportChanges(context, messenger, results, 'Moved to trash:');
     }
     return [
       for (final result in results)
@@ -375,7 +375,8 @@ Future<void> copyToPhone(
 String _what(List<RemoteEntry> items) =>
     items.length == 1 ? items.single.name : '${items.length} items';
 
-Future<void> _report(
+/// Says how many changes were made, and which were not.
+Future<void> reportChanges(
   BuildContext context,
   ScaffoldMessengerState messenger,
   List<ChangeResult> results,

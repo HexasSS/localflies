@@ -5,6 +5,7 @@ import '../core/models.dart';
 import 'actions.dart';
 import 'clean_view.dart';
 import 'files_view.dart';
+import 'move_to_pc.dart';
 import 'pc_state.dart';
 import 'phone_scan.dart';
 import 'photos_view.dart';
@@ -182,6 +183,13 @@ class _BrowserPageState extends State<BrowserPage> {
                 icon: const Icon(Icons.delete_outline),
                 label: const Text('Delete'),
               ),
+              // Folders stay, because files may be added while they are copied.
+              if (!items.any((item) => item.isFolder))
+                TextButton.icon(
+                  onPressed: () => copyThenDelete(context, state, _selection),
+                  icon: const Icon(Icons.drive_file_move_rtl_outlined),
+                  label: const Text('Copy, then delete'),
+                ),
               FilledButton.icon(
                 onPressed: () => copyToComputer(context, state, _selection),
                 icon: const Icon(Icons.download),
@@ -225,7 +233,8 @@ class CopyBar extends StatelessWidget {
                   Text(
                     progress.filesTotal == 0
                         ? 'Preparing to copy'
-                        : 'Copying ${progress.current} '
+                        : '${progress.isChecking ? 'Checking' : 'Copying'} '
+                              '${progress.current} '
                               '(${formatSize(progress.bytesDone)} of '
                               '${formatSize(progress.bytesTotal)})',
                     overflow: TextOverflow.ellipsis,
