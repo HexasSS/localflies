@@ -341,7 +341,8 @@ void main() {
           state.backup.running != null) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      // Waits for a round that is still saving.
+      await state.backup.look();
     }
 
     setUp(() => state = PcState(JsonStore(temp.path, 'pc.json')));
@@ -369,6 +370,7 @@ void main() {
       while (state.backup.count < 2 || state.backup.running != null) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
+      await state.backup.look();
       expect(await copies(), {'Camera/a.jpg': 'one', 'Camera/b.jpg': 'two'});
     });
 
@@ -448,19 +450,19 @@ void main() {
       await photo('DCIM/Camera/a.jpg', 'one');
       await state.usePhone(phone);
       state.copier = _Busy();
-      await state.backup.setUp(pc.path, onlyNew: false);
-      while (state.backup.running?.filesTotal == null) {
+      final store = _Store();
+      final backup = BackupState(state, store);
+      await backup.setUp(pc.path, onlyNew: false);
+      while (backup.running?.filesTotal == null) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      final done = state.backup.turnOff();
-      final file = File(p.join(temp.path, 'backup.json'));
-      while (!(await file.readAsString()).contains('"on":false')) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(state.backup.running, isNotNull);
+      final done = backup.turnOff();
+      expect(store.saved['on'], isFalse);
+      expect(backup.running, isNotNull);
       state.copier = null;
       await done;
       expect(await copies(), isEmpty);
+      backup.dispose();
     });
 
     test('a failure is gone once the file was copied', () async {
@@ -502,4 +504,14 @@ class _Busy implements RunningCopy {
   final progress = CopyProgress();
   @override
   void cancel() {}
+}
+
+/// Remembers the settings instead of writing them.
+class _Store extends JsonStore {
+  _Store() : super('unused', 'unused.json');
+
+  Map<String, dynamic> saved = const {};
+
+  @override
+  Future<void> write(Map<String, dynamic> value) async => saved = value;
 }

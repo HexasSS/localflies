@@ -43,6 +43,7 @@ class BackupState extends ChangeNotifier {
   DateTime _nextFull = DateTime(0);
   DateTime _notBefore = DateTime(0);
   bool _isWaiting = false;
+  bool _isDisposed = false;
   final _sinceSave = Stopwatch()..start();
   final _sinceProgress = Stopwatch()..start();
 
@@ -276,8 +277,15 @@ class BackupState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A round can still be saving when the window closes.
+  @override
+  void notifyListeners() {
+    if (!_isDisposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _isDisposed = true;
     _timer?.cancel();
     _running?.cancel();
     super.dispose();
