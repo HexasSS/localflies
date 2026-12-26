@@ -42,6 +42,11 @@ class _Phone implements PcClient {
   /// Names that are taken where something moves or is renamed to.
   final taken = <String>{};
   final calls = <String>[];
+  var photos = <RemoteEntry>[];
+
+  /// The connection drops at these.
+  var dropSecondMove = false;
+  var dropMedia = false;
 
   @override
   PairedPhone get phone => const PairedPhone(
@@ -60,7 +65,10 @@ class _Phone implements PcClient {
     MediaFilter filter, {
     int offset = 0,
     int limit = 200,
-  }) async => [];
+  }) async {
+    if (dropMedia) throw const FriendlyException('Lost.');
+    return photos.skip(offset).take(limit).toList();
+  }
 
   @override
   Future<List<ChangeResult>> move(
@@ -69,6 +77,9 @@ class _Phone implements PcClient {
     Clash clash = Clash.ask,
   }) async {
     calls.add('move ${paths.join(',')} to $folder, ${clash.name}');
+    if (dropSecondMove && clash != Clash.ask) {
+      throw const ConnectionLostException('Lost.');
+    }
     return [
       for (final path in paths)
         ChangeResult(
@@ -201,6 +212,51 @@ void main() {
     await press(tester, 'Do the same for the rest');
     await press(tester, 'Keep both');
     expect(phone.calls.last, 'move S/a.txt,S/b.txt to S/Album, keepBoth');
+  });
+
+  testWidgets('a move that breaks off reports what was done', (tester) async {
+    await openStorage(tester);
+    phone
+      ..taken.add('b.txt')
+      ..dropSecondMove = true;
+    await select(tester, ['a.txt', 'b.txt']);
+    await press(tester, 'Move');
+    await press(tester, 'S');
+    await press(tester, 'Album');
+    await press(tester, 'Move here');
+    await press(tester, 'Keep both');
+    expect(
+      find.textContaining('Moved 1 item. The connection was lost.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('photos stay when reloading them fails', (tester) async {
+    await open(tester, 'Files');
+    phone.photos = [
+      RemoteEntry(
+        path: 'S/a.jpg',
+        isFolder: false,
+        taken: DateTime(2026, 3, 1),
+      ),
+    ];
+    await press(tester, 'Photos');
+    await press(tester, 'Oldest first');
+    expect(find.text('1 March 2026'), findsOneWidget);
+
+    phone.dropMedia = true;
+    await tester.tap(find.byTooltip('Select'));
+    await tester.pumpAndSettle();
+    await press(tester, 'Delete');
+    await press(tester, 'Move to trash');
+    expect(find.text('1 March 2026'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+
+    phone
+      ..dropMedia = false
+      ..photos = [];
+    await press(tester, 'Try again');
+    expect(find.text('1 March 2026'), findsNothing);
   });
 
   testWidgets('a taken name asks for another one', (tester) async {

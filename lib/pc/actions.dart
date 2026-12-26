@@ -48,6 +48,7 @@ Future<void> moveSelected(
 
   final results = <ChangeResult>[];
   var skipped = 0;
+  String? problem;
   try {
     final first = await send([for (final item in items) item.path], Clash.ask);
     results.addAll(first.where((result) => !result.clash));
@@ -91,13 +92,20 @@ Future<void> moveSelected(
       results.addAll(await send(paths, clash));
     }
   } catch (error) {
-    selection.clear();
-    _say(messenger, explain(error));
-    return;
+    // What the phone already answered is still reported.
+    problem = explain(error);
   }
   selection.clear();
   if (!context.mounted) return;
-  await _report(context, messenger, results, 'Moved', skipped: skipped);
+  if (problem != null && results.isEmpty) return _say(messenger, problem);
+  await _report(
+    context,
+    messenger,
+    results,
+    'Moved',
+    skipped: skipped,
+    problem: problem,
+  );
 }
 
 Future<void> renameSelected(
@@ -285,6 +293,7 @@ Future<void> _report(
   List<ChangeResult> results,
   String done, {
   int skipped = 0,
+  String? problem,
 }) async {
   final count = results.where((result) => result.isDone).length;
   final failed = [
@@ -293,14 +302,12 @@ Future<void> _report(
         '${_name(result.path)}: '
             '${result.error ?? 'Something with that name is already there.'}',
   ];
-  _say(
-    messenger,
-    [
-      '$done ${countOf(count, 'item')}',
-      if (skipped > 0) '$skipped skipped',
-      if (failed.isNotEmpty) '${failed.length} failed',
-    ].join(', '),
-  );
+  final summary = [
+    '$done ${countOf(count, 'item')}',
+    if (skipped > 0) '$skipped skipped',
+    if (failed.isNotEmpty) '${failed.length} failed',
+  ].join(', ');
+  _say(messenger, problem == null ? summary : '$summary. $problem');
   if (failed.isNotEmpty) {
     await showFailures(context, 'Some items were not changed', failed);
   }

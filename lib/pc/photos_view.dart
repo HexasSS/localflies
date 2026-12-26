@@ -58,6 +58,9 @@ class _PhotosViewState extends State<PhotosView> {
   bool _complete = false;
   String? _error;
 
+  /// A reload after a change failed, so what is shown is from before it.
+  bool _stale = false;
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +81,7 @@ class _PhotosViewState extends State<PhotosView> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _generation++;
     _loading = false;
+    _stale = false;
     _days.clear();
     _seen.clear();
     _offset = 0;
@@ -94,7 +98,6 @@ class _PhotosViewState extends State<PhotosView> {
     _loading = true;
     final entries = <RemoteEntry>[];
     var complete = false;
-    String? error;
     try {
       while (!complete && entries.length < wanted) {
         final page = await widget.state.ask(
@@ -107,15 +110,24 @@ class _PhotosViewState extends State<PhotosView> {
       }
     } catch (problem) {
       if (!mounted || generation != _generation) return;
-      error = explain(problem);
-      entries.clear();
+      // The old photos stay, so the person does not lose their place.
+      final message = explain(problem);
+      setState(() {
+        _error = message;
+        _stale = true;
+        _loading = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+      return;
     }
     setState(() {
       _days.clear();
       _seen.clear();
       _offset = entries.length;
       _complete = complete;
-      _error = error;
+      _error = null;
+      _stale = false;
       _loading = false;
       _add(entries);
     });
@@ -356,7 +368,10 @@ class _PhotosViewState extends State<PhotosView> {
             sliver: SliverToBoxAdapter(
               child: Center(
                 child: _error != null
-                    ? LoadError(message: _error!, onRetry: _loadMore)
+                    ? LoadError(
+                        message: _error!,
+                        onRetry: _stale ? _refresh : _loadMore,
+                      )
                     : _loading
                     ? const CircularProgressIndicator()
                     : TextButton.icon(
