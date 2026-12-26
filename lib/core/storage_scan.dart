@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+import 'cleaning.dart';
 import 'models.dart';
 import 'shared_tree.dart';
 
@@ -56,11 +57,16 @@ typedef VolumeSpace = ({int total, int free});
 class FolderTotal {
   FolderTotal({this.bytes = 0, this.files = 0, this.closed = false});
 
+  factory FolderTotal.fromJson(Map<String, dynamic> json) =>
+      FolderTotal(bytes: json['bytes'] as int, files: json['files'] as int);
+
   int bytes;
   int files;
 
   /// Android did not let the scan read this folder, so its size is unknown.
   bool closed;
+
+  Map<String, dynamic> toJson() => {'bytes': bytes, 'files': files};
 }
 
 /// An item in a scanned folder. For a folder, [bytes] counts everything inside.
@@ -136,9 +142,8 @@ class StorageStatus {
     trash: (json['trash'] as Map).cast<String, int>(),
     kinds: {
       for (final MapEntry(:key, :value) in (json['kinds'] as Map).entries)
-        FileKind.values.byName(key as String): FolderTotal(
-          bytes: (value as Map)['bytes'] as int,
-          files: value['files'] as int,
+        FileKind.values.byName(key as String): FolderTotal.fromJson(
+          value as Map<String, dynamic>,
         ),
     },
   );
@@ -171,15 +176,14 @@ class StorageStatus {
     'scanned': scanned,
     'trash': trash,
     'kinds': {
-      for (final MapEntry(:key, :value) in kinds.entries)
-        key.name: {'bytes': value.bytes, 'files': value.files},
+      for (final MapEntry(:key, :value) in kinds.entries) key.name: value,
     },
   };
 }
 
 /// The outcome of one walk through the shared folders.
 class ScanResult {
-  ScanResult(this.folders, this.kinds, this.trash, this._largest);
+  ScanResult(this.folders, this.kinds, this.trash, this._largest, this._clean);
 
   /// By shared path.
   final Map<String, FolderTotal> folders;
@@ -189,11 +193,38 @@ class ScanResult {
   final Map<String, int> trash;
   final Map<FileKind, List<RemoteEntry>> _largest;
 
+  /// Largest first.
+  final Map<CleanGroup, List<RemoteEntry>> _clean;
+
+  /// Paths that were moved, renamed or deleted since the scan.
+  Set<String> _gone = {};
+
+  bool _isThere(RemoteEntry file) {
+    if (_gone.isEmpty) return true;
+    var path = file.path;
+    while (true) {
+      if (_gone.contains(path)) return false;
+      final slash = path.lastIndexOf('/');
+      if (slash < 0) return true;
+      path = path.substring(0, slash);
+    }
+  }
+
+  /// The files of [group] that pass [filter] and are still there.
+  Iterable<RemoteEntry> clean(CleanGroup group, CleanFilter filter) {
+    final now = DateTime.now();
+    return (_clean[group] ?? const <RemoteEntry>[]).where(
+      (file) => filter.matches(group, file, now) && _isThere(file),
+    );
+  }
+
   /// The largest files, largest first, of one kind or of all.
   List<RemoteEntry> largest(FileKind? kind) {
-    if (kind != null) return _largest[kind] ?? const [];
+    if (kind != null) {
+      return (_largest[kind] ?? const []).where(_isThere).toList();
+    }
     final all = [for (final files in _largest.values) ...files]..sort(_bySize);
-    return all.take(StorageScanner.largestCount).toList();
+    return all.where(_isThere).take(StorageScanner.largestCount).toList();
   }
 }
 
@@ -217,6 +248,9 @@ class StorageScanner {
   /// The last complete scan. Kept while a new one runs.
   ScanResult? result;
 
+  /// Like [ScanResult._gone], for a scan that has not ended yet.
+  final _goneMeanwhile = <String>{};
+
   Isolate? _isolate;
   ReceivePort? _port;
   int _run = 0;
@@ -228,6 +262,7 @@ class StorageScanner {
     state = ScanState.running;
     files = 0;
     bytes = 0;
+    _goneMeanwhile.clear();
     final port = _port = ReceivePort();
     port.listen((message) {
       if (run != _run) return;
@@ -236,7 +271,7 @@ class StorageScanner {
           this.files = files;
           this.bytes = bytes;
         case final ScanResult found:
-          result = found;
+          result = found.._gone = {..._goneMeanwhile};
           files = found.kinds.values.fold(0, (sum, kind) => sum + kind.files);
           bytes = found.kinds.values.fold(0, (sum, kind) => sum + kind.bytes);
           finished = DateTime.now();
@@ -260,6 +295,14 @@ class StorageScanner {
       }
     } catch (_) {
       if (run == _run) _end(ScanState.failed);
+    }
+  }
+
+  /// Tells the scan that the app changed something, so that files that are no
+  /// longer there are not offered again. [path] is a shared path.
+  void changed(String path, {required bool exists}) {
+    for (final gone in [?result?._gone, _goneMeanwhile]) {
+      exists ? gone.remove(path) : gone.add(path);
     }
   }
 
@@ -296,6 +339,7 @@ ScanResult scanFolders(
   final kinds = <FileKind, FolderTotal>{};
   final trash = <String, int>{};
   final largest = <FileKind, List<RemoteEntry>>{};
+  final clean = <CleanGroup, List<RemoteEntry>>{};
   final sinceReport = Stopwatch()..start();
   var files = 0;
   var bytes = 0;
@@ -313,6 +357,9 @@ ScanResult scanFolders(
       ..bytes += stat.size;
     final list = largest.putIfAbsent(kind, () => [])..add(entry);
     if (list.length >= 2 * StorageScanner.largestCount) _keepLargest(list);
+    for (final group in cleanGroupsOf(entry, kind)) {
+      clean.putIfAbsent(group, () => []).add(entry);
+    }
     files++;
     bytes += stat.size;
     if (onProgress != null && sinceReport.elapsedMilliseconds > 200) {
@@ -382,7 +429,10 @@ ScanResult scanFolders(
     }
   }
   largest.values.forEach(_keepLargest);
-  return ScanResult(folders, kinds, trash, largest);
+  for (final files in clean.values) {
+    files.sort(_bySize);
+  }
+  return ScanResult(folders, kinds, trash, largest, clean);
 }
 
 void _keepLargest(List<RemoteEntry> files) {

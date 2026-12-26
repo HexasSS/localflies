@@ -400,7 +400,7 @@ void main() {
     await tap(tester, 'Show thumbnails');
     expect(find.byType(GridView), findsOneWidget);
     await select(tester, ['a.txt']);
-    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.textContaining('1 selected'), findsOneWidget);
     await press(tester, 'Album');
     expect(find.text('This folder is empty.'), findsOneWidget);
     await press(tester, 'S');
@@ -438,7 +438,7 @@ void main() {
     await press(tester, 'Move to trash');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.textContaining('1 selected'), findsOneWidget);
   });
 
   testWidgets('a replaced file leaves the viewer with the moved one', (

@@ -1,14 +1,14 @@
-import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
-import '../core/pc_client.dart';
 import '../core/storage_scan.dart';
 import 'browser.dart';
+import 'dialogs.dart';
 import 'files_view.dart';
 import 'pc_state.dart';
+import 'phone_scan.dart';
 import 'photos_view.dart';
 import 'treemap.dart';
 
@@ -26,21 +26,24 @@ const _kindNames = {
 
 /// Shows what fills the phone: large folders, large files and file types.
 class StorageView extends StatefulWidget {
-  const StorageView({super.key, required this.state, required this.selection});
+  const StorageView({
+    super.key,
+    required this.state,
+    required this.selection,
+    required this.scan,
+  });
 
   final PcState state;
   final Selection selection;
+  final PhoneScan scan;
 
   @override
   State<StorageView> createState() => _StorageViewState();
 }
 
 class _StorageViewState extends State<StorageView> {
-  static const _pollEvery = Duration(milliseconds: 700);
-
-  StorageStatus? _status;
-  String? _error;
-  Timer? _poll;
+  /// When the scan that is on screen ended.
+  DateTime? _shown;
   _Section _section = _Section.folders;
 
   String _path = '';
@@ -54,57 +57,31 @@ class _StorageViewState extends State<StorageView> {
   void initState() {
     super.initState();
     widget.state.changes.addListener(_reload);
-    _refresh((client) => client.storageStatus());
+    widget.scan.addListener(_onScan);
+    _onScan();
   }
 
   @override
   void dispose() {
     widget.state.changes.removeListener(_reload);
-    _poll?.cancel();
+    widget.scan.removeListener(_onScan);
     super.dispose();
   }
 
-  Future<void> _refresh(
-    Future<StorageStatus> Function(PcClient) request,
-  ) async {
-    _poll?.cancel();
-    try {
-      final status = await widget.state.ask(request);
-      if (!mounted) return;
-      final isNew = status.finished != _status?.finished;
-      if (_status?.finished == null && status.scanned.length == 1) {
-        // A list with only the internal storage in it would say nothing.
-        _path = status.scanned.keys.single;
-      }
-      setState(() {
-        _status = status;
-        _error = null;
-      });
-      if (status.state == ScanState.running) {
-        _poll?.cancel();
-        _poll = Timer(
-          _pollEvery,
-          () => _refresh((client) => client.storageStatus()),
-        );
-      } else if (isNew && status.finished != null) {
-        await _load();
-      }
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error is FriendlyException && error.status == 404
-            ? 'The app on the phone is older than this one. Update it to see '
-                  'its storage.'
-            : explain(error);
-      });
+  void _onScan() {
+    final status = widget.scan.status;
+    if (status == null || status.finished == _shown) return;
+    if (_shown == null && status.scanned.length == 1) {
+      // A list with only the internal storage in it would say nothing.
+      _path = status.scanned.keys.single;
     }
+    _shown = status.finished;
+    if (_shown != null) _load();
   }
-
-  void _scan() => _refresh((client) => client.scanStorage());
 
   /// Shows the change in the list. Sizes stay as the last scan found them.
   void _reload() {
-    if (_status?.finished != null) _load(keep: true);
+    if (_shown != null) _load(keep: true);
   }
 
   /// Loads what the current section shows. With [keep], the old list stays
@@ -139,7 +116,7 @@ class _StorageViewState extends State<StorageView> {
       if (!mounted || request != _request) return;
       if (error is FriendlyException && error.status == 409) {
         // The phone app was restarted and no longer has the scan.
-        return _refresh((client) => client.storageStatus());
+        return widget.scan.refresh();
       }
       setState(() => _contentError = explain(error));
     }
@@ -182,17 +159,10 @@ class _StorageViewState extends State<StorageView> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final status = _status;
-    if (_error case final error?) {
-      return LoadError(
-        message: error,
-        onRetry: () => _refresh((client) => client.storageStatus()),
-      );
-    }
-    if (status == null) return const Center(child: CircularProgressIndicator());
-    if (status.finished == null) return _firstScan(status);
-    return Column(
+  Widget build(BuildContext context) => ScanGate(
+    scan: widget.scan,
+    reason: 'See which folders and files take the most space.',
+    builder: (context, status) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
@@ -207,48 +177,10 @@ class _StorageViewState extends State<StorageView> {
           },
         ),
       ],
-    );
-  }
-
-  Widget _firstScan(StorageStatus status) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (status.state == ScanState.running) ...[
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(_progress(status)),
-            const SizedBox(height: 16),
-            TextButton(onPressed: _cancel, child: const Text('Cancel')),
-          ] else ...[
-            Text(
-              status.state == ScanState.failed
-                  ? 'The scan stopped before it was complete.'
-                  : 'See which folders and files take the most space. '
-                        'Scanning only reads, it changes nothing.',
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: _scan, child: const Text('Scan the phone')),
-          ],
-        ],
-      ),
     ),
   );
 
-  void _cancel() => _refresh((client) => client.cancelStorageScan());
-
-  static String _count(int files) => '$files ${files == 1 ? 'file' : 'files'}';
-
-  static String _progress(StorageStatus status) =>
-      'Scanning: ${_count(status.files)}, ${formatSize(status.bytes)}';
-
   Widget _header(StorageStatus status) {
-    final running = status.state == ScanState.running;
-    final at = status.finished!;
-    String two(int value) => '$value'.padLeft(2, '0');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -277,26 +209,7 @@ class _StorageViewState extends State<StorageView> {
               selected: {_section},
               onSelectionChanged: (chosen) => _goTo(chosen.single),
             ),
-            if (running) ...[
-              const SizedBox.square(
-                dimension: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              Text(_progress(status)),
-              TextButton(onPressed: _cancel, child: const Text('Cancel')),
-            ] else ...[
-              Text(
-                status.state == ScanState.failed
-                    ? 'The new scan failed. These are older results.'
-                    : 'Scanned ${at.year}-${two(at.month)}-${two(at.day)} '
-                          '${two(at.hour)}:${two(at.minute)}',
-              ),
-              TextButton.icon(
-                onPressed: _scan,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Scan again'),
-              ),
-            ],
+            ...scanAge(widget.scan, status),
           ],
         ),
       ],
@@ -416,7 +329,7 @@ class _StorageViewState extends State<StorageView> {
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (entry.isFolder) Text(_count(item.files)),
+                if (entry.isFolder) Text(countOf(item.files, 'file')),
                 const SizedBox(width: 12),
                 SizedBox(
                   width: 90,
@@ -526,7 +439,7 @@ class _StorageViewState extends State<StorageView> {
         for (final MapEntry(key: kind, value: size) in kinds)
           ListTile(
             title: Text(_kindNames[kind]!),
-            subtitle: Text(_count(size.files)),
+            subtitle: Text(countOf(size.files, 'file')),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
