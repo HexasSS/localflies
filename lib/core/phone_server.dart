@@ -435,8 +435,6 @@ class PhoneServer {
       scanner.result ??
       (throw const FriendlyException('Scan the phone first.', status: 409));
 
-  /// The items in a folder, largest first. Files are read now, folder sizes
-  /// come from the last scan.
   /// The largest files of the last scan that are still there.
   Future<List<RemoteEntry>> _largest(FileKind? kind) async {
     final found = <RemoteEntry>[];
@@ -452,6 +450,8 @@ class PhoneServer {
     return found;
   }
 
+  /// The items in a folder, largest first. Files are read now, folder sizes
+  /// come from the last scan.
   Future<List<StorageEntry>> _storageFolder(String path) async {
     final folders = _scanned().folders;
     if (folders[path]?.closed ?? false) {

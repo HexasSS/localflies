@@ -85,6 +85,8 @@ address. Answers to that question are not trusted.
 
 ## Android limits
 
+- Files of cloned apps, such as a second WhatsApp, are in a separate storage. It
+  is shared as "Cloned apps" when Android allows reading it.
 - "All files access" is needed. Other apps' folders in `Android/data` stay closed.
 - The app targets Android 16. Targeting Android 17 requires asking for the local
   network permission.

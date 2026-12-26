@@ -58,6 +58,9 @@ class _PhotosViewState extends State<PhotosView> {
   bool _complete = false;
   String? _error;
 
+  /// Why nothing shows although the phone lists files here.
+  String? _missing;
+
   /// A reload after a change failed, so what is shown is from before it.
   bool _stale = false;
 
@@ -83,6 +86,7 @@ class _PhotosViewState extends State<PhotosView> {
     _loading = false;
     _stale = false;
     _days.clear();
+    _missing = null;
     _seen.clear();
     _offset = 0;
     _complete = false;
@@ -123,6 +127,7 @@ class _PhotosViewState extends State<PhotosView> {
     }
     setState(() {
       _days.clear();
+      _missing = null;
       _seen.clear();
       _offset = entries.length;
       _complete = complete;
@@ -137,6 +142,14 @@ class _PhotosViewState extends State<PhotosView> {
   static bool _isThere(RemoteEntry entry) => entry.path.isNotEmpty;
 
   void _add(List<RemoteEntry> page) {
+    final missing = page.where((entry) => !_isThere(entry));
+    if (missing.isNotEmpty) {
+      _missing = missing.any((entry) => entry.size > 0)
+          ? 'These files are in a part of the phone that localfiles cannot '
+                'reach.'
+          : "The phone's photo list still has $_offset items here, but the "
+                'files are gone.';
+    }
     for (final entry in page) {
       // A new photo shifts the pages, so an entry can arrive twice.
       if (!_isThere(entry) || !_seen.add(entry.path)) continue;
@@ -314,6 +327,7 @@ class _PhotosViewState extends State<PhotosView> {
       return LoadError(
         message:
             _error ??
+            _missing ??
             switch (_kind) {
               MediaKind.all => 'There are no photos or videos here.',
               MediaKind.photos => 'There are no photos here.',

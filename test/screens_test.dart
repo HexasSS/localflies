@@ -277,6 +277,14 @@ void main() {
     expect(find.text('1 March 2026'), findsOneWidget);
   });
 
+  testWidgets('files outside the shared storage are explained', (tester) async {
+    await open(tester, 'Files');
+    phone.photos = [const RemoteEntry(path: '', isFolder: false, size: 5)];
+    await press(tester, 'Photos');
+    await press(tester, 'Oldest first');
+    expect(find.textContaining('cannot reach'), findsOneWidget);
+  });
+
   testWidgets('a taken name asks for another one', (tester) async {
     await openStorage(tester);
     phone.taken.add('b.txt');
