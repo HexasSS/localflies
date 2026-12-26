@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+import 'background_job.dart';
 import 'cleaning.dart';
 import 'models.dart';
 import 'shared_tree.dart';
@@ -183,7 +184,14 @@ class StorageStatus {
 
 /// The outcome of one walk through the shared folders.
 class ScanResult {
-  ScanResult(this.folders, this.kinds, this.trash, this._largest, this._clean);
+  ScanResult(
+    this.folders,
+    this.kinds,
+    this.trash,
+    this._largest,
+    this._clean,
+    this.sameSize,
+  );
 
   /// By shared path.
   final Map<String, FolderTotal> folders;
@@ -195,6 +203,9 @@ class ScanResult {
 
   /// Largest first.
   final Map<CleanGroup, List<RemoteEntry>> _clean;
+
+  /// Files that may have the same content, because their size is the same.
+  final List<List<RemoteEntry>> sameSize;
 
   /// Paths that were moved, renamed or deleted since the scan.
   Set<String> _gone = {};
@@ -237,13 +248,14 @@ class StorageScanner {
   /// How many of the largest files are kept, in total and per kind.
   static const largestCount = 1000;
 
+  /// Smaller files are not compared. They are many and free little space.
+  static const smallestDuplicate = 100000;
+
   /// Display name to absolute folder path.
   final Map<String, String> roots;
 
-  ScanState state = ScanState.none;
   int files = 0;
   int bytes = 0;
-  DateTime? finished;
 
   /// The last complete scan. Kept while a new one runs.
   ScanResult? result;
@@ -251,51 +263,28 @@ class StorageScanner {
   /// Like [ScanResult._gone], for a scan that has not ended yet.
   final _goneMeanwhile = <String>{};
 
-  Isolate? _isolate;
-  ReceivePort? _port;
-  int _run = 0;
+  late final _job = BackgroundJob<(int, int), ScanResult>(
+    onProgress: (progress) {
+      files = progress.$1;
+      bytes = progress.$2;
+    },
+    onResult: (found) {
+      result = found.._gone = {..._goneMeanwhile};
+      files = found.kinds.values.fold(0, (sum, kind) => sum + kind.files);
+      bytes = found.kinds.values.fold(0, (sum, kind) => sum + kind.bytes);
+    },
+  );
+
+  ScanState get state => _job.state;
+  DateTime? get finished => _job.finished;
 
   /// Starts a scan, unless one is running.
   Future<void> start() async {
     if (state == ScanState.running) return;
-    final run = ++_run;
-    state = ScanState.running;
     files = 0;
     bytes = 0;
     _goneMeanwhile.clear();
-    final port = _port = ReceivePort();
-    port.listen((message) {
-      if (run != _run) return;
-      switch (message) {
-        case (final int files, final int bytes):
-          this.files = files;
-          this.bytes = bytes;
-        case final ScanResult found:
-          result = found.._gone = {..._goneMeanwhile};
-          files = found.kinds.values.fold(0, (sum, kind) => sum + kind.files);
-          bytes = found.kinds.values.fold(0, (sum, kind) => sum + kind.bytes);
-          finished = DateTime.now();
-          _end(ScanState.done);
-        default:
-          // An uncaught error, or the end of an isolate that sent no result.
-          _end(ScanState.failed);
-      }
-    });
-    try {
-      final isolate = await Isolate.spawn(
-        _scan,
-        (port.sendPort, roots),
-        onError: port.sendPort,
-        onExit: port.sendPort,
-      );
-      if (run == _run && state == ScanState.running) {
-        _isolate = isolate;
-      } else {
-        isolate.kill(priority: Isolate.immediate);
-      }
-    } catch (_) {
-      if (run == _run) _end(ScanState.failed);
-    }
+    await _job.start(_scan, roots);
   }
 
   /// Tells the scan that the app changed something, so that files that are no
@@ -307,19 +296,7 @@ class StorageScanner {
   }
 
   /// Stops a running scan. The result of an earlier one stays.
-  void cancel() {
-    if (state != ScanState.running) return;
-    _end(result == null ? ScanState.none : ScanState.done);
-  }
-
-  void _end(ScanState next) {
-    _run++;
-    state = next;
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
-    _port?.close();
-    _port = null;
-  }
+  void cancel() => _job.cancel();
 }
 
 void _scan((SendPort, Map<String, String>) job) {
@@ -340,6 +317,7 @@ ScanResult scanFolders(
   final trash = <String, int>{};
   final largest = <FileKind, List<RemoteEntry>>{};
   final clean = <CleanGroup, List<RemoteEntry>>{};
+  final bySize = <int, List<RemoteEntry>>{};
   final sinceReport = Stopwatch()..start();
   var files = 0;
   var bytes = 0;
@@ -359,6 +337,10 @@ ScanResult scanFolders(
     if (list.length >= 2 * StorageScanner.largestCount) _keepLargest(list);
     for (final group in cleanGroupsOf(entry, kind)) {
       clean.putIfAbsent(group, () => []).add(entry);
+    }
+    if (stat.size >= StorageScanner.smallestDuplicate &&
+        !isPrivateToWhatsApp(foldersOf(path))) {
+      bySize.putIfAbsent(stat.size, () => []).add(entry);
     }
     files++;
     bytes += stat.size;
@@ -432,7 +414,15 @@ ScanResult scanFolders(
   for (final files in clean.values) {
     files.sort(_bySize);
   }
-  return ScanResult(folders, kinds, trash, largest, clean);
+  bySize.removeWhere((_, files) => files.length < 2);
+  return ScanResult(
+    folders,
+    kinds,
+    trash,
+    largest,
+    clean,
+    bySize.values.toList(),
+  );
 }
 
 void _keepLargest(List<RemoteEntry> files) {

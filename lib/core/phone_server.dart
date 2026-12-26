@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'cleaning.dart';
+import 'duplicates.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -76,7 +77,8 @@ class PhoneServer {
     this.collectWindow = pairingWindow,
     this.indexWait = const Duration(seconds: 5),
   }) : paired = [...paired],
-       scanner = StorageScanner(tree.roots);
+       scanner = StorageScanner(tree.roots),
+       duplicates = DuplicateFinder(tree.roots);
 
   static const pairingWindow = Duration(minutes: 2);
 
@@ -103,6 +105,7 @@ class PhoneServer {
   /// The size of each shared storage by root name, if the phone can tell.
   final Future<Map<String, VolumeSpace>> Function()? space;
   final StorageScanner scanner;
+  final DuplicateFinder duplicates;
   final List<PairedPc> paired;
 
   /// How long a PC may take to collect its key after the phone accepted.
@@ -144,6 +147,7 @@ class PhoneServer {
     closePairing();
     _dropUncollected();
     scanner.cancel();
+    duplicates.cancel();
     final server = _server;
     _server = null;
     await server?.close(force: true);
@@ -329,6 +333,16 @@ class PhoneServer {
         final files = _scanned().clean(group, CleanFilter.fromQuery(query));
         final shown = await _unchanged(files.take(CleanList.most).toList());
         return _reply(request, CleanList(shown, _total(files)).toJson());
+      case 'GET /v1/duplicates':
+        return _reply(request, (await _duplicateStatus()).toJson());
+      case 'POST /v1/duplicates/search':
+        await duplicates.start(_scanned().sameSize);
+        return _reply(request, (await _duplicateStatus()).toJson());
+      case 'POST /v1/duplicates/cancel':
+        duplicates.cancel();
+        return _reply(request, (await _duplicateStatus()).toJson());
+      case 'GET /v1/hash':
+        return _sendHash(request, await tree.resolve(query['path'] ?? ''), pc);
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
     }
@@ -347,22 +361,63 @@ class PhoneServer {
 
   /// Leaves out scanned files that other apps have removed or changed since.
   Future<List<RemoteEntry>> _unchanged(List<RemoteEntry> files) async {
-    final checked = await Future.wait([
-      for (final file in files)
-        () async {
-          try {
-            final stat = await FileStat.stat(await tree.resolve(file.path));
-            return stat.type == FileSystemEntityType.file &&
-                stat.size == file.size &&
-                stat.modified == file.modified;
-          } on FriendlyException {
-            return false;
-          }
-        }(),
-    ]);
+    final checked = await Future.wait(files.map(tree.isUnchanged));
     return [
       for (final (index, file) in files.indexed)
         if (checked[index]) file,
+    ];
+  }
+
+  Future<DuplicateStatus> _duplicateStatus() async {
+    // While a search runs, the PC only asks how far it is.
+    final isRunning = duplicates.state == ScanState.running;
+    final all = [
+      if (!isRunning)
+        for (final group in duplicates.groups) await _unchanged(group),
+    ].where((group) => group.length > 1).toList();
+    return DuplicateStatus(
+      state: duplicates.state,
+      finished: duplicates.finished,
+      bytesDone: duplicates.bytesDone,
+      bytesTotal: duplicates.bytesTotal,
+      groups: all.take(DuplicateStatus.mostGroups).toList(),
+      extra: _total(all.expand((group) => group.skip(1))),
+    );
+  }
+
+  /// Moves duplicates to the trash, but only while another file with the same
+  /// content stays where it is.
+  Future<List<ChangeResult>> _trashDuplicates(
+    List<String> paths,
+    StillAllowed isAllowed,
+  ) async {
+    final going = paths.toSet();
+    final versions = <String, String>{};
+    for (final group in duplicates.groups) {
+      final chosen = group.where((file) => going.contains(file.path)).toList();
+      if (chosen.isEmpty) continue;
+      final staying = [
+        for (final file in group)
+          if (!going.contains(file.path)) file,
+      ];
+      if ((await _unchanged(staying)).isEmpty) continue;
+      for (final file in chosen) {
+        versions[file.path] = file.version;
+      }
+    }
+    final done = await changes.trash(
+      versions.keys.toList(),
+      versions: versions,
+      isAllowed: isAllowed,
+    );
+    return [
+      ...done,
+      for (final path in going)
+        if (!versions.containsKey(path))
+          ChangeResult(
+            path,
+            error: 'No other copy of it was found, so it was kept.',
+          ),
     ];
   }
 
@@ -436,6 +491,9 @@ class PhoneServer {
           versions: versions.map((path, it) => MapEntry(path, _text(it))),
           isAllowed: isAllowed,
         );
+        return _reply(request, {'results': results});
+      case 'POST /v1/duplicates/trash':
+        final results = await _trashDuplicates(items(await body()), isAllowed);
         return _reply(request, {'results': results});
       case 'GET /v1/trash':
         return _reply(request, {'items': await changes.listTrash()});
@@ -623,6 +681,49 @@ class PhoneServer {
     response.contentLength = stat.size - start;
     await response.addStream(
       file.openRead(start, stat.size).map((chunk) => _whilePaired(pc, chunk)),
+    );
+    await response.close();
+  }
+
+  static const _hashSign = Duration(seconds: 5);
+
+  /// Answers with the SHA-256 of a file. Reading a long video takes a while, so
+  /// spaces, which JSON allows, show the PC that the phone is still at it.
+  Future<void> _sendHash(HttpRequest request, String path, PairedPc pc) async {
+    Future<String> version() async {
+      final stat = await FileStat.stat(path);
+      if (stat.type != FileSystemEntityType.file) {
+        throw const FriendlyException('That is not a file.', status: 400);
+      }
+      return '${stat.size}-${stat.modified.millisecondsSinceEpoch}';
+    }
+
+    final before = await version();
+    final response = request.response..headers.contentType = ContentType.json;
+    var isDone = false;
+    final work = hashFile(path)
+        .then<String?>((hash) => hash, onError: (Object _) => null)
+        .whenComplete(() => isDone = true);
+    String? hash;
+    while (true) {
+      hash = await work.timeout(_hashSign, onTimeout: () => null);
+      if (isDone) break;
+      if (!paired.contains(pc)) return response.close();
+      response.write(' ');
+      await response.flush();
+    }
+    String? after;
+    try {
+      after = await version();
+    } on FriendlyException {
+      // It was removed meanwhile.
+    }
+    response.write(
+      jsonEncode(
+        hash != null && after == before && paired.contains(pc)
+            ? {'sha256': hash, 'version': before}
+            : {'error': 'The file changed on the phone while it was checked.'},
+      ),
     );
     await response.close();
   }

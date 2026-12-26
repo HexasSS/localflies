@@ -64,26 +64,34 @@ final _whatsappMedia = RegExp(
   r'^(android/media/com\.whatsapp[^/]*/)?whatsapp( business)?/media(/|$)',
 );
 
+/// The folders a shared path is in, in lower case because Android's storage
+/// ignores case, and without the storage's name.
+List<String> foldersOf(String path) {
+  final parts = path.toLowerCase().split('/');
+  return parts.sublist(1, parts.length - 1);
+}
+
+bool isWhatsApp(List<String> folders) => _whatsapp.hasMatch(folders.join('/'));
+
+/// Chats and their backups live next to WhatsApp's media. Losing those cannot
+/// be made good, so they are never suggested, however large they are.
+bool isPrivateToWhatsApp(List<String> folders) =>
+    isWhatsApp(folders) && !_whatsappMedia.hasMatch(folders.join('/'));
+
 /// The groups a scanned file belongs to, before any [CleanFilter].
 Set<CleanGroup> cleanGroupsOf(RemoteEntry file, FileKind kind) {
-  // Without the storage's name in front.
-  final path = file.path.substring(file.path.indexOf('/') + 1);
-  final folders = path.toLowerCase().split('/')..removeLast();
-  final isWhatsApp = _whatsapp.hasMatch(folders.join('/'));
-  if (isWhatsApp && !_whatsappMedia.hasMatch(folders.join('/'))) {
-    // Chats and their backups live next to the media. Losing those cannot be
-    // made good, so they are never suggested, however large they are.
-    return const {};
-  }
+  final folders = foldersOf(file.path);
+  if (isPrivateToWhatsApp(folders)) return const {};
   final isPicture = kind == FileKind.photo || kind == FileKind.video;
   return {
     if (file.size >= CleanFilter.smallestMegabytes * 1000000) CleanGroup.large,
-    if (isPicture && _screenshot.hasMatch(path)) CleanGroup.screenshots,
+    if (isPicture && _screenshot.hasMatch('${folders.join('/')}/${file.name}'))
+      CleanGroup.screenshots,
     if (kind == FileKind.app)
       CleanGroup.installers
     else if (folders.isNotEmpty &&
         (folders.first == 'download' || folders.first == 'downloads'))
       CleanGroup.downloads,
-    if (isWhatsApp) CleanGroup.whatsapp,
+    if (isWhatsApp(folders)) CleanGroup.whatsapp,
   };
 }

@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../core/storage_scan.dart';
 import 'browser.dart';
 import 'dialogs.dart';
+import 'duplicates_view.dart';
 import 'pc_state.dart';
 import 'phone_scan.dart';
 import 'photos_view.dart';
@@ -56,7 +57,8 @@ class CleanView extends StatefulWidget {
 }
 
 class _CleanViewState extends State<CleanView> {
-  CleanGroup _group = CleanGroup.large;
+  /// Null shows the duplicates.
+  CleanGroup? _group = CleanGroup.large;
   CleanFilter _filter = const CleanFilter();
 
   /// Which kind of WhatsApp media is shown. Null shows all.
@@ -90,13 +92,20 @@ class _CleanViewState extends State<CleanView> {
     if (finished != null) _load();
   }
 
+  /// Shows files with the same content.
+  void _showDuplicates() {
+    widget.selection.clear();
+    setState(() => _group = null);
+  }
+
   void _onChange() {
     if (_loaded != null) _load();
   }
 
   Future<void> _load() async {
     final request = ++_request;
-    final group = _group;
+    // The duplicates load on their own, but the totals and trash do not.
+    final group = _group ?? CleanGroup.large;
     final filter = _filter;
     setState(() => _error = null);
     try {
@@ -175,6 +184,13 @@ class _CleanViewState extends State<CleanView> {
                   isSelected: group == _group,
                   onTap: () => _show(group: group),
                 ),
+              _card(
+                icon: Icons.file_copy_outlined,
+                label: 'Duplicates',
+                detail: 'Same content',
+                isSelected: _group == null,
+                onTap: _showDuplicates,
+              ),
               if (_trash > 0)
                 _card(
                   icon: Icons.delete_outline,
@@ -210,7 +226,7 @@ class _CleanViewState extends State<CleanView> {
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
-            width: 176,
+            width: 152,
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -230,6 +246,7 @@ class _CleanViewState extends State<CleanView> {
   }
 
   Widget _content() {
+    if (_group == null) return DuplicatesView(state: widget.state);
     if (_error case final error?) {
       return LoadError(message: error, onRetry: _load);
     }

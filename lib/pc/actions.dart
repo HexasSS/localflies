@@ -98,7 +98,7 @@ Future<void> moveSelected(
   selection.clear();
   if (!context.mounted) return;
   if (problem != null && results.isEmpty) return _say(messenger, problem);
-  await _report(
+  await reportChanges(
     context,
     messenger,
     results,
@@ -184,7 +184,7 @@ Future<void> trashSelected(
     );
     selection.clear();
     if (!context.mounted) return;
-    await _report(context, messenger, results, 'Moved to trash:');
+    await reportChanges(context, messenger, results, 'Moved to trash:');
   } catch (error) {
     selection.clear();
     _say(messenger, explain(error));
@@ -287,7 +287,8 @@ Future<void> copyToPhone(
 String _what(List<RemoteEntry> items) =>
     items.length == 1 ? items.single.name : '${items.length} items';
 
-Future<void> _report(
+/// Says how many changes were made, and which were not.
+Future<void> reportChanges(
   BuildContext context,
   ScaffoldMessengerState messenger,
   List<ChangeResult> results,

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'connection_retry.dart';
+import 'duplicates.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pc_client.dart';
@@ -29,6 +30,9 @@ class CopyProgress {
   int bytesDone = 0;
   int bytesTotal = 0;
   String current = '';
+
+  /// The current file is complete and is being compared with the phone's.
+  bool isChecking = false;
   final List<String> failed = [];
   int skipped = 0;
 
@@ -61,6 +65,7 @@ class Copier implements RunningCopy {
     required this.phoneId,
     required PcClient? Function() client,
     required this.onClash,
+    this.verify = false,
     Future<void> Function()? reconnect,
     this.onProgress,
     Duration retryDelay = const Duration(seconds: 1),
@@ -76,6 +81,14 @@ class Copier implements RunningCopy {
   /// Asked before anything on the PC would be overwritten.
   final Future<Clash> Function(String existingPath) onClash;
   final void Function(CopyProgress)? onProgress;
+
+  /// Compares each copy with the file on the phone before it gets its name.
+  final bool verify;
+
+  /// With [verify], the phone files whose copy is proven identical, as path and
+  /// version.
+  final verified = <String, String>{};
+
   @override
   final progress = CopyProgress();
 
@@ -138,6 +151,8 @@ class Copier implements RunningCopy {
     var replace = false;
     if (_written.contains(target.toLowerCase())) {
       target = await _freeName(target);
+    } else if (verify && await _isSame(entry, target)) {
+      return;
     } else if (await _exists(target)) {
       switch (await onClash(target)) {
         case Clash.skip || Clash.ask:
@@ -153,15 +168,56 @@ class Copier implements RunningCopy {
     final part = await _connection.run(
       (client) => _fetch(client, entry, target, start),
     );
+    String? version;
+    if (verify) {
+      version = await _matchingVersion(entry, part);
+      if (version == null) {
+        await part.delete();
+        throw const FriendlyException(
+          'The copy was not identical, so it was discarded. The file is still '
+          'on the phone.',
+        );
+      }
+    }
     if (!replace && await _exists(target)) target = await _freeName(target);
     await part.rename(target);
     _written.add(target.toLowerCase());
+    if (version != null) verified[entry.path] = version;
     if (entry.modified case final modified?) {
       try {
         await File(target).setLastModified(modified);
       } on FileSystemException {
         // The date is nice to have. The content is already safe.
       }
+    }
+  }
+
+  /// Whether an earlier copy already put this file at [target].
+  Future<bool> _isSame(RemoteEntry entry, String target) async {
+    final file = File(target);
+    if (await FileSystemEntity.type(target) != FileSystemEntityType.file ||
+        await file.length() != entry.size) {
+      return false;
+    }
+    final version = await _matchingVersion(entry, file);
+    if (version == null) return false;
+    _written.add(target.toLowerCase());
+    verified[entry.path] = version;
+    return true;
+  }
+
+  /// The version of the phone's file that [local] is identical to, or null.
+  Future<String?> _matchingVersion(RemoteEntry entry, File local) async {
+    progress.isChecking = true;
+    _report();
+    try {
+      // Both sides read at the same time.
+      final here = hashFile(local.path)..ignore();
+      final there = await _connection.run((client) => client.hash(entry.path));
+      _connection.checkCancelled();
+      return await here == there.sha256 ? there.version : null;
+    } finally {
+      progress.isChecking = false;
     }
   }
 
