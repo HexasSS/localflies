@@ -8,7 +8,9 @@ import '../core/pc_client.dart';
 import '../core/storage_scan.dart';
 import 'actions.dart';
 import 'browser.dart';
+import 'clean_options.dart';
 import 'dialogs.dart';
+import 'entry_tile.dart';
 import 'pc_state.dart';
 import 'phone_scan.dart';
 import 'photos_view.dart';
@@ -17,10 +19,22 @@ import 'thumbnail.dart';
 /// Files with the same content. It has a selection of its own, because these
 /// files are deleted in their own way: one of each always stays.
 class DuplicatesView extends StatefulWidget {
-  const DuplicatesView({super.key, required this.state, required this.scan});
+  const DuplicatesView({
+    super.key,
+    required this.state,
+    required this.scan,
+    this.order = CleanOrder.largest,
+    this.thumbnails = false,
+    this.options,
+  });
 
   final PcState state;
   final PhoneScan scan;
+  final CleanOrder order;
+  final bool thumbnails;
+
+  /// Changes [order] and [thumbnails].
+  final Widget? options;
 
   @override
   State<DuplicatesView> createState() => _DuplicatesViewState();
@@ -147,6 +161,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     if (status == null) return const Center(child: CircularProgressIndicator());
     if (status.state == ScanState.running) return _searching(status);
     if (status.finished == null) return _firstSearch(status);
+    final groups = widget.order.sortGroups(status.groups);
     return ListenableBuilder(
       listenable: Listenable.merge([_selection, widget.state]),
       builder: (context, _) => Column(
@@ -157,13 +172,12 @@ class _DuplicatesViewState extends State<DuplicatesView> {
             child: _header(status),
           ),
           Expanded(
-            child: status.groups.isEmpty
+            child: groups.isEmpty
                 ? const Center(child: Text('No duplicates found.'))
                 : ListView.builder(
                     padding: const EdgeInsets.only(bottom: 16),
-                    itemCount: status.groups.length,
-                    itemBuilder: (context, index) =>
-                        _group(status.groups[index]),
+                    itemCount: groups.length,
+                    itemBuilder: (context, index) => _group(groups[index]),
                   ),
           ),
         ],
@@ -271,6 +285,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
               icon: const Icon(Icons.refresh),
               label: const Text('Search again'),
             ),
+            ?widget.options,
           ],
         ),
       ],
@@ -287,16 +302,59 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           style: Theme.of(context).textTheme.titleSmall,
         ),
       ),
-      for (final file in files) _row(file, files),
+      if (widget.thumbnails)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final file in files)
+                SizedBox(width: 170, height: 210, child: _tile(file, files)),
+            ],
+          ),
+        )
+      else
+        for (final file in files) _row(file, files),
     ],
   );
 
+  Widget _tile(RemoteEntry file, List<RemoteEntry> group) => EntryTile(
+    key: ValueKey(file.path),
+    state: widget.state,
+    entry: file,
+    isSelected: _selection.contains(file),
+    onTap: _onTap(file, group),
+    checkbox: _checkbox(file, group),
+    // The folder tells the files of a group apart.
+    detail:
+        '${_selection.contains(file) ? '' : 'Stays, '}'
+        '${_folder(file).split('/').last}',
+    tooltip: file.path,
+  );
+
+  /// The last one that stays cannot be selected.
+  bool _canChange(RemoteEntry file, List<RemoteEntry> group) =>
+      _selection.contains(file) ||
+      group.where((other) => !_selection.contains(other)).length > 1;
+
+  Widget _checkbox(RemoteEntry file, List<RemoteEntry> group) => Checkbox(
+    semanticLabel: 'Delete ${file.path}',
+    value: _selection.contains(file),
+    onChanged: _canChange(file, group) ? (_) => _selection.toggle(file) : null,
+  );
+
+  VoidCallback? _onTap(RemoteEntry file, List<RemoteEntry> group) =>
+      file.isPicture || file.isMovie
+      ? () => showViewer(context, widget.state, _selection, [file], 0)
+      : _canChange(file, group)
+      ? () => _selection.toggle(file)
+      : null;
+
+  static String _folder(RemoteEntry file) =>
+      file.path.substring(0, file.path.lastIndexOf('/'));
+
   Widget _row(RemoteEntry file, List<RemoteEntry> group) {
-    final isSelected = _selection.contains(file);
-    // The last one that stays cannot be selected.
-    final canChange =
-        isSelected ||
-        group.where((other) => !_selection.contains(other)).length > 1;
     final date = file.modified!;
     String two(int value) => '$value'.padLeft(2, '0');
     return ListTile(
@@ -304,11 +362,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
       leading: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Checkbox(
-            semanticLabel: 'Delete ${file.path}',
-            value: isSelected,
-            onChanged: canChange ? (_) => _selection.toggle(file) : null,
-          ),
+          _checkbox(file, group),
           const SizedBox(width: 8),
           SizedBox.square(
             dimension: 40,
@@ -322,19 +376,12 @@ class _DuplicatesViewState extends State<DuplicatesView> {
         ],
       ),
       title: Text(file.name, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        file.path.substring(0, file.path.lastIndexOf('/')),
-        overflow: TextOverflow.ellipsis,
-      ),
+      subtitle: Text(_folder(file), overflow: TextOverflow.ellipsis),
       trailing: Text(
-        '${isSelected ? '' : 'Stays    '}'
+        '${_selection.contains(file) ? '' : 'Stays    '}'
         '${date.year}-${two(date.month)}-${two(date.day)}',
       ),
-      onTap: file.isPicture || file.isMovie
-          ? () => showViewer(context, widget.state, _selection, [file], 0)
-          : canChange
-          ? () => _selection.toggle(file)
-          : null,
+      onTap: _onTap(file, group),
     );
   }
 }

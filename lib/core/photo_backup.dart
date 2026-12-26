@@ -310,10 +310,9 @@ class PhotoBackup {
         'choose another folder.',
       );
     }
-    final album = p.posix.basename(p.posix.dirname(entry.path));
-    final target = p.join(folder, safeWindowsName(album));
+    final target = _targetOf(entry, folder);
     try {
-      if (!await _isThere(entry, p.join(target, safeWindowsName(entry.name)))) {
+      if (!await hasCopy(entry, folder)) {
         await Directory(target).create();
         // From here on, cancelling goes through the copier.
         _connection.checkCancelled();
@@ -377,12 +376,22 @@ class PhotoBackup {
     return stat.size <= limit && stat.size > limit - (1 << 20);
   }
 
-  /// Whether an earlier backup, whose history was lost, already put this file
-  /// here. Copies keep the phone's date, and names that were taken got a
-  /// number.
-  static Future<bool> _isThere(RemoteEntry entry, String wanted) async {
+  /// The folder for the copy of [entry].
+  static String _targetOf(RemoteEntry entry, String folder) => p.join(
+    folder,
+    safeWindowsName(p.posix.basename(p.posix.dirname(entry.path))),
+  );
+
+  /// Whether the backup in [folder] has a file with the name, size and date of
+  /// [entry] now, also when the history was lost. Copies keep the phone's date,
+  /// and names that were taken got a number.
+  static Future<bool> hasCopy(RemoteEntry entry, String folder) async {
     final modified = entry.modified;
     if (modified == null) return false;
+    final wanted = p.join(
+      _targetOf(entry, folder),
+      safeWindowsName(entry.name),
+    );
     final base = p.withoutExtension(wanted);
     final extension = p.extension(wanted);
     var path = wanted;

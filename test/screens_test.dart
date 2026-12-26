@@ -363,10 +363,15 @@ void main() {
     expect(phone.calls, isEmpty);
     expect(find.widgetWithText(AppBar, 'a.jpg'), findsOneWidget);
 
+    expect(find.text('1 of 2, 5 B'), findsOneWidget);
+
     await tap(tester, 'Delete');
     await press(tester, 'Move to trash');
     expect(find.widgetWithText(AppBar, 'b.jpg'), findsOneWidget);
-    await tap(tester, 'Delete');
+    expect(find.text('1 of 1, 5 B'), findsOneWidget);
+    // The key asks as well.
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
     await press(tester, 'Move to trash');
     expect(find.byTooltip('Next'), findsNothing);
     expect(find.text('This folder is empty.'), findsOneWidget);

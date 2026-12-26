@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 
 import '../core/connection_retry.dart';
@@ -79,6 +80,28 @@ class BackupState extends ChangeNotifier {
 
   /// How many files are in the backup.
   int get count => _history.versions.length;
+
+  /// The paths of those [files] that are safe on this computer: this version
+  /// was backed up from this path on this phone, and the copy is still there.
+  /// The history alone is not enough, because it also keeps what was removed
+  /// from the backup folder.
+  Future<Set<String>> findCopies(List<RemoteEntry> files) async {
+    final folder = this.folder;
+    final phone = pc.client?.phone.fingerprint;
+    if (folder == null || phone == null || phone != _phoneId) return const {};
+    final known = files.where(_history.contains).toList();
+    final found = <String>{};
+    // Some at a time, because the folder may be on a slow network drive.
+    for (final some in known.slices(50)) {
+      await Future.wait([
+        for (final file in some)
+          PhotoBackup.hasCopy(file, folder).then((isThere) {
+            if (isThere) found.add(file.path);
+          }),
+      ]);
+    }
+    return found;
+  }
 
   BackupStatus get status {
     if (!isOn) return BackupStatus.off;
