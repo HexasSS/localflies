@@ -13,8 +13,8 @@ and does not exchange files with LocalSend.
 | --- | --- | --- |
 | 1 | [Specification](docs/spec.md) | Done |
 | 2 | Pair, browse photos and folders, copy to the PC | Done |
-| 3 | Copy to the phone, new folder, move, rename, delete and restore | Phone side done, screens next |
-| 4 | Testing on a real phone and PC, installer | Not started |
+| 3 | Copy to the phone, new folder, move, rename, delete and restore, drag and drop, storage map | Done |
+| 4 | Testing on a real phone and PC, installer | In progress |
 
 ## Use it
 

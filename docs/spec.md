@@ -7,7 +7,8 @@ organize them there, with no cable or cloud.
 | --- | --- | --- |
 | View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview | Video streaming, search by name, type, size and date |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
-| Organize | New folder, move, rename, delete to a restorable trash folder | Duplicate finder, bulk rename |
+| Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
+| Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
 
 ## Build order
@@ -67,6 +68,20 @@ address. Answers to that question are not trusted.
 - Folders cannot be dragged out, because Windows wants every file listed before
   the drag starts. "Copy to this computer" does copy folders.
 - A file that changed on the phone since it was listed is refused, not mixed.
+
+## Storage map
+
+1. The phone adds up folder sizes itself, in the background, when the PC asks.
+   A scan only reads, does not follow links, and can be cancelled.
+2. The PC shows folders with their share of the parent folder, the 1,000 largest
+   files in total and per type, and the totals per type. Hidden folders count.
+3. Sizes are from the last scan, and the PC shows when that was. The phone keeps
+   them until sharing stops.
+4. What the scan cannot see is shown as "Apps and system". That is the used space
+   minus the files that were counted. The app's own trash is shown apart, because
+   it takes space until it is emptied. Folders that Android keeps closed are
+   marked, never shown as empty. Folders newer than the scan have no size yet,
+   and say so.
 
 ## Android limits
 

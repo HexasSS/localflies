@@ -11,6 +11,7 @@ import 'dialogs.dart';
 import 'files_view.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
+import 'storage_view.dart';
 import 'trash_view.dart';
 
 /// Shows the phone's photos and folders, and copies what is selected.
@@ -145,6 +146,11 @@ class _BrowserPageState extends State<BrowserPage> {
               label: Text('Files'),
             ),
             NavigationRailDestination(
+              icon: Icon(Icons.pie_chart_outline),
+              selectedIcon: Icon(Icons.pie_chart),
+              label: Text('Storage'),
+            ),
+            NavigationRailDestination(
               icon: Icon(Icons.delete_outline),
               selectedIcon: Icon(Icons.delete),
               label: Text('Trash'),
@@ -163,8 +169,9 @@ class _BrowserPageState extends State<BrowserPage> {
             children: [
               PhotosView(state: state, selection: _selection),
               FilesView(state: state, selection: _selection),
+              StorageView(state: state, selection: _selection),
               // Built when opened, so that it is never out of date.
-              if (_tab == 2)
+              if (_tab == 3)
                 TrashView(state: state)
               else
                 const SizedBox.shrink(),

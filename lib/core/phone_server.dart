@@ -10,6 +10,7 @@ import 'pairing.dart';
 import 'pc_client.dart' show bodyTimeout;
 import 'phone_changes.dart';
 import 'shared_tree.dart';
+import 'storage_scan.dart';
 
 class PairedPc {
   PairedPc({required this.name, required this.tokenHash, required this.added});
@@ -67,12 +68,14 @@ class PhoneServer {
     required this.media,
     required this.albums,
     required this.thumbnail,
+    this.space,
     List<PairedPc> paired = const [],
     this.onChanged,
     this.onFilesChanged,
     this.collectWindow = pairingWindow,
     this.indexWait = const Duration(seconds: 5),
-  }) : paired = [...paired];
+  }) : paired = [...paired],
+       scanner = StorageScanner(tree.roots);
 
   static const pairingWindow = Duration(minutes: 2);
 
@@ -90,11 +93,15 @@ class PhoneServer {
   /// has followed.
   final FutureOr<void> Function(List<String> paths)? onFilesChanged;
 
-  /// The longest that the answer to a change waits for the index.
+  /// The longest that a request for photos waits for the index.
   final Duration indexWait;
 
   final _indexing = <Future<void>>{};
   final Thumbnailer thumbnail;
+
+  /// The size of each shared storage by root name, if the phone can tell.
+  final Future<Map<String, VolumeSpace>> Function()? space;
+  final StorageScanner scanner;
   final List<PairedPc> paired;
 
   /// How long a PC may take to collect its key after the phone accepted.
@@ -135,6 +142,7 @@ class PhoneServer {
   Future<void> stop() async {
     closePairing();
     _dropUncollected();
+    scanner.cancel();
     final server = _server;
     _server = null;
     await server?.close(force: true);
@@ -272,9 +280,11 @@ class PhoneServer {
         final filter = MediaFilter.fromQuery(query);
         final offset = max(0, int.parse(query['offset'] ?? '0'));
         final limit = int.parse(query['limit'] ?? '200').clamp(1, 500);
+        await _indexed();
         return _reply(request, {'entries': await media(filter, offset, limit)});
       case 'GET /v1/albums':
         final kind = _choice(MediaKind.values, query['kind'] ?? 'all');
+        await _indexed();
         return _reply(request, {'albums': await albums(kind)});
       case 'GET /v1/thumbnail':
         final size = int.parse(query['size'] ?? '256').clamp(64, 2048);
@@ -288,6 +298,23 @@ class PhoneServer {
         request.response.add(bytes);
         await request.response.close();
         return;
+      case 'GET /v1/storage/status':
+        return _reply(request, (await _storageStatus()).toJson());
+      case 'POST /v1/storage/scan':
+        await scanner.start();
+        return _reply(request, (await _storageStatus()).toJson());
+      case 'POST /v1/storage/cancel':
+        scanner.cancel();
+        return _reply(request, (await _storageStatus()).toJson());
+      case 'GET /v1/storage/folder':
+        return _reply(request, {
+          'entries': await _storageFolder(query['path'] ?? ''),
+        });
+      case 'GET /v1/storage/largest':
+        final name = query['kind'];
+        final kind = FileKind.values.asNameMap()[name];
+        if (name != null && kind == null) throw const FormatException();
+        return _reply(request, {'entries': await _largest(kind)});
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
     }
@@ -302,16 +329,12 @@ class PhoneServer {
     done.whenComplete(() => _indexing.remove(done));
   }
 
-  /// Answers once the photo index shows the change, so that the PC does not
-  /// reload the old state.
-  Future<void> _replyChanged(
-    HttpRequest request,
-    Map<String, Object?> answer,
-  ) async {
-    await Future.wait(_indexing.toList())
-        .timeout(indexWait, onTimeout: () => const []);
-    await _reply(request, answer);
-  }
+  /// Waits until the photo index shows the changes so far, so that the PC does
+  /// not reload the old state. Only reading the index waits, so a copy of many
+  /// small files does not.
+  Future<void> _indexed() =>
+      Future.wait(_indexing.toList())
+          .timeout(indexWait, onTimeout: () => const []);
 
   Future<void> _change(
     HttpRequest request,
@@ -339,7 +362,7 @@ class PhoneServer {
           _text(options['path']),
           _text(options['name']),
         );
-        return _replyChanged(request, result.toJson());
+        return _reply(request, result.toJson());
       case 'POST /v1/move':
         final options = await body();
         final results = await changes.move(
@@ -348,7 +371,7 @@ class PhoneServer {
           _choice(Clash.values, options['clash']),
           isAllowed: isAllowed,
         );
-        return _replyChanged(request, {'results': results});
+        return _reply(request, {'results': results});
       case 'POST /v1/trash':
         final options = await body();
         final versions = options['versions'] ?? <String, dynamic>{};
@@ -358,7 +381,7 @@ class PhoneServer {
           versions: versions.map((path, it) => MapEntry(path, _text(it))),
           isAllowed: isAllowed,
         );
-        return _replyChanged(request, {'results': results});
+        return _reply(request, {'results': results});
       case 'GET /v1/trash':
         return _reply(request, {'items': await changes.listTrash()});
       case 'POST /v1/trash/restore':
@@ -366,13 +389,13 @@ class PhoneServer {
           items(await body()),
           isAllowed: isAllowed,
         );
-        return _replyChanged(request, {'results': results});
+        return _reply(request, {'results': results});
       case 'POST /v1/trash/delete':
         final results = await changes.deleteForever(
           items(await body()),
           isAllowed: isAllowed,
         );
-        return _replyChanged(request, {'results': results});
+        return _reply(request, {'results': results});
       case 'GET /v1/upload':
         final status = await changes.uploadStatus(
           UploadTarget.fromQuery(query),
@@ -389,9 +412,69 @@ class PhoneServer {
           request.timeout(bodyTimeout).map((chunk) => _whilePaired(pc, chunk)),
           isAllowed: isAllowed,
         );
-        return _replyChanged(request, {'path': path});
+        return _reply(request, {'path': path});
     }
     throw const FriendlyException('Not found.', status: 404);
+  }
+
+  Future<StorageStatus> _storageStatus() async => StorageStatus(
+    state: scanner.state,
+    files: scanner.files,
+    bytes: scanner.bytes,
+    finished: scanner.finished,
+    volumes: await space?.call() ?? const {},
+    scanned: {
+      if (scanner.result case final result?)
+        for (final root in tree.roots.keys) root: result.folders[root]!.bytes,
+    },
+    trash: scanner.result?.trash ?? const {},
+    kinds: scanner.result?.kinds ?? const {},
+  );
+
+  ScanResult _scanned() =>
+      scanner.result ??
+      (throw const FriendlyException('Scan the phone first.', status: 409));
+
+  /// The items in a folder, largest first. Files are read now, folder sizes
+  /// come from the last scan.
+  /// The largest files of the last scan that are still there.
+  Future<List<RemoteEntry>> _largest(FileKind? kind) async {
+    final found = <RemoteEntry>[];
+    for (final entry in _scanned().largest(kind)) {
+      try {
+        if (await FileSystemEntity.isFile(await tree.resolve(entry.path))) {
+          found.add(entry);
+        }
+      } on FriendlyException {
+        // Moved or deleted since the scan.
+      }
+    }
+    return found;
+  }
+
+  Future<List<StorageEntry>> _storageFolder(String path) async {
+    final folders = _scanned().folders;
+    if (folders[path]?.closed ?? false) {
+      // Android may list it as empty, which would be wrong to pass on.
+      throw const FriendlyException(
+        'Android does not allow this folder to be opened.',
+        status: 403,
+      );
+    }
+    final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
+    return [
+      for (final entry in entries)
+        if (entry.isFolder)
+          StorageEntry(
+            entry: entry,
+            bytes: folders[entry.path]?.bytes ?? 0,
+            files: folders[entry.path]?.files ?? 0,
+            closed: folders[entry.path]?.closed ?? false,
+            unscanned: !folders.containsKey(entry.path),
+          )
+        else
+          StorageEntry(entry: entry, bytes: entry.size, files: 1),
+    ]..sort((a, b) => b.bytes.compareTo(a.bytes));
   }
 
   /// Cuts a running copy when its computer is removed.
