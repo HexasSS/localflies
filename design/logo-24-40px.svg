@@ -5,5 +5,7 @@
     <path d="M37 62a32 32 0 0 1 46 0"/>
     <path d="M48 74a16.5 16.5 0 0 1 24 0"/>
   </g>
-  <circle cx="60" cy="86" r="7" fill="#F59E0B"/>
+  <defs><radialGradient id="g"><stop offset="0" stop-color="#FDE047"/><stop offset=".45" stop-color="#FBBF24" stop-opacity=".65"/><stop offset="1" stop-color="#FBBF24" stop-opacity="0"/></radialGradient></defs>
+  <circle cx="60" cy="86" r="15.400000000000002" fill="url(#g)"/>
+  <circle cx="60" cy="86" r="7.700000000000001" fill="#F59E0B"/>
 </svg>
