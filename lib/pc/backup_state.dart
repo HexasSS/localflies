@@ -25,7 +25,7 @@ enum BackupStatus {
 
 /// The automatic photo backup: its settings, and when it runs.
 class BackupState extends ChangeNotifier {
-  BackupState(this._pc, this._store);
+  BackupState(this.pc, this._store);
 
   /// How often to look for new photos.
   static const interval = Duration(minutes: 2);
@@ -36,7 +36,7 @@ class BackupState extends ChangeNotifier {
   /// When to try again after some files failed or the backup was blocked.
   static const retryInterval = Duration(minutes: 30);
 
-  final PcState _pc;
+  final PcState pc;
   final JsonStore _store;
   Timer? _timer;
   PhotoBackup? _running;
@@ -54,6 +54,10 @@ class BackupState extends ChangeNotifier {
   /// Where the photos go. Null until the backup is set up.
   String? folder;
 
+  /// The phone folders to back up. Null backs up all, also ones that are new
+  /// later.
+  List<BackupAlbum>? albums;
+
   /// When the backup of only new photos was set up. Null when it takes all.
   DateTime? since;
   DateTime? lastFinished;
@@ -62,6 +66,10 @@ class BackupState extends ChangeNotifier {
   /// What could not be copied in the last round.
   Map<String, BackupFailure> failed = const {};
   var _history = BackupHistory();
+
+  /// Chosen phone folders in which the last full look found nothing. They may
+  /// be empty, or have another name or place now.
+  List<BackupAlbum> missing = const [];
 
   /// What was on the phone when a backup of only new photos was set up. Dates
   /// cannot tell, because clocks differ and photos arrive with old dates.
@@ -97,7 +105,7 @@ class BackupState extends ChangeNotifier {
 
   BackupStatus get status {
     if (!isOn) return BackupStatus.off;
-    if (_phoneId == null || _phoneId != _pc.client?.phone.fingerprint) {
+    if (_phoneId == null || _phoneId != pc.client?.phone.fingerprint) {
       return BackupStatus.otherPhone;
     }
     if (_running?.isConnected ?? false) return BackupStatus.running;
@@ -112,6 +120,13 @@ class BackupState extends ChangeNotifier {
     isOn = saved['on'] as bool;
     _phoneId = saved['phone'] as String?;
     folder = saved['folder'] as String?;
+    albums = switch (saved['albums']) {
+      final List chosen => [
+        for (final album in chosen)
+          BackupAlbum.fromJson(album as Map<String, dynamic>),
+      ],
+      _ => null,
+    };
     since = _date(saved['since']);
     lastFinished = _date(saved['finished']);
     _history = BackupHistory((saved['files'] as Map).cast<String, String>());
@@ -128,6 +143,7 @@ class BackupState extends ChangeNotifier {
       'on': isOn,
       'phone': _phoneId,
       'folder': folder,
+      'albums': albums,
       'since': since?.millisecondsSinceEpoch,
       'finished': lastFinished?.millisecondsSinceEpoch,
       'files': _history.versions,
@@ -138,10 +154,14 @@ class BackupState extends ChangeNotifier {
   /// Turns the backup on with these choices. Another folder starts an empty
   /// backup there. The old one stays as it is. With [onlyNew] the phone must be
   /// reachable, and nothing changes when it is not.
-  Future<void> setUp(String folder, {required bool onlyNew}) async {
+  Future<void> setUp(
+    String folder, {
+    required bool onlyNew,
+    List<BackupAlbum>? albums,
+  }) async {
     final ignored = onlyNew
         ? await photosOnPhone(
-            (offset, limit) => _pc.ask(
+            (offset, limit) => pc.ask(
               (client) => client.media(
                 const MediaFilter(),
                 offset: offset,
@@ -150,27 +170,97 @@ class BackupState extends ChangeNotifier {
             ),
           )
         : BackupHistory();
-    await _stop();
-    _ignored = ignored;
-    if (folder != this.folder) {
-      if (this.folder case final old?) await PhotoBackup.removeUnfinished(old);
-      _history = BackupHistory();
-      lastFinished = null;
-    }
-    this.folder = folder;
-    since = onlyNew ? DateTime.now() : null;
-    await turnOn();
+    final old = this.folder;
+    await _change(() {
+      _ignored = ignored;
+      if (folder != old) {
+        _history = BackupHistory();
+        lastFinished = null;
+      }
+      this.folder = folder;
+      this.albums = albums;
+      since = onlyNew ? DateTime.now() : null;
+      _turnOn();
+    });
+    if (old != null && old != folder) await PhotoBackup.removeUnfinished(old);
   }
 
+  /// Backs up other phone folders from now on, or all with null. What is in the
+  /// backup already stays there.
+  Future<void> chooseAlbums(List<BackupAlbum>? albums) =>
+      _change(() => this.albums = albums);
+
   /// Continues with the choices made before, for the phone that is paired now.
-  Future<void> turnOn() async {
-    await _stop();
+  Future<void> turnOn() => _change(_turnOn);
+
+  void _turnOn() {
     isOn = true;
-    _phoneId = _pc.client?.phone.fingerprint;
-    _nextFull = DateTime(0);
-    failed = const {};
-    await _save();
-    _schedule();
+    _phoneId = pc.client?.phone.fingerprint;
+  }
+
+  /// Changes settings between two rounds. If they cannot be saved, the backup
+  /// goes on with the old ones.
+  Future<void> _change(void Function() apply) async {
+    await _stop();
+    final before = (
+      isOn: isOn,
+      phoneId: _phoneId,
+      folder: folder,
+      albums: albums,
+      since: since,
+      lastFinished: lastFinished,
+      history: _history,
+      ignored: _ignored,
+    );
+    apply();
+    try {
+      await _save();
+    } catch (_) {
+      isOn = before.isOn;
+      _phoneId = before.phoneId;
+      folder = before.folder;
+      albums = before.albums;
+      since = before.since;
+      lastFinished = before.lastFinished;
+      _history = before.history;
+      _ignored = before.ignored;
+      rethrow;
+    } finally {
+      _nextFull = DateTime(0);
+      failed = const {};
+      missing = const [];
+      _schedule();
+      notifyListeners();
+    }
+  }
+
+  /// The phone's albums. When a cover was just deleted, another photo takes its
+  /// place. A cover without a path is left for albums that are not shared.
+  Future<List<Album>> phoneAlbums() async {
+    final albums = await pc.ask((client) => client.albums(MediaKind.all));
+    return Future.wait([
+      for (final album in albums)
+        if (album.cover.path.isNotEmpty)
+          Future.value(album)
+        else
+          _withOtherCover(album),
+    ]);
+  }
+
+  Future<Album> _withOtherCover(Album album) async {
+    final files = await pc.ask(
+      (client) => client.media(MediaFilter(album: album.id)),
+    );
+    for (final file in files) {
+      if (file.path.isEmpty) continue;
+      return Album(
+        id: album.id,
+        name: album.name,
+        count: album.count,
+        cover: file,
+      );
+    }
+    return album;
   }
 
   Future<void> turnOff() async {
@@ -235,15 +325,15 @@ class BackupState extends ChangeNotifier {
     final backup = _running = PhotoBackup(
       phoneId: phoneId,
       // Never another phone, even when one is paired halfway.
-      client: () =>
-          _pc.client?.phone.fingerprint == phoneId ? _pc.client : null,
-      reconnect: _pc.relocate,
+      client: () => pc.client?.phone.fingerprint == phoneId ? pc.client : null,
+      reconnect: pc.relocate,
       folder: folder,
       history: _history,
+      albums: albums?.map((album) => album.id).toSet(),
       ignored: _ignored,
       earlierFailures: failed,
       // What the person copies by hand goes first.
-      isPaused: () => _pc.copier != null,
+      isPaused: () => pc.copier != null,
       onProgress: _onProgress,
     );
     _notBefore = DateTime(0);
@@ -274,6 +364,12 @@ class BackupState extends ChangeNotifier {
       problem = explain(error);
     } finally {
       _running = null;
+      if (backup.missing case final ids?) {
+        missing = [
+          for (final album in albums ?? const <BackupAlbum>[])
+            if (ids.contains(album.id)) album,
+        ];
+      }
       if (isOn) {
         failed = {
           for (final MapEntry(key: path, :value) in failed.entries)
