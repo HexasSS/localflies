@@ -16,6 +16,18 @@ are loaded. An open photo or video can be copied to the PC, moved, renamed and
 deleted, with the same questions as in the lists. After a move or delete the next
 one opens, and after the last one the viewer closes.
 
+An open photo or video zooms up to six times with the mouse wheel, a pinch on a
+touchpad, the buttons in the corner or the + and - keys, and a drag moves around
+in it. 0 shows all of it again, as does every newly opened file. A double click
+zooms a photo in and out. A zoomed photo is loaded again, sharper, at up to 4096
+pixels on its long edge. A video keeps playing while zoomed, and a click still
+plays and pauses it.
+
+The information button, or the I key, shows the open file's details beside it:
+name, folder, size and date of last change, and what the file says about itself,
+such as its pixel dimensions, length, date taken, camera, exposure and place.
+The phone reads these from the file only when they are asked for.
+
 ## Build order
 
 1. **Read-only browsing.** Pair, browse folders and photos, copy to the PC. Done

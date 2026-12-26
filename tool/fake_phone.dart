@@ -2,6 +2,7 @@
 // Accepts every pairing request, so never use it on a network you don't trust.
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:localfiles/core/discovery.dart';
 import 'package:localfiles/core/identity.dart';
@@ -54,6 +55,13 @@ Future<void> main(List<String> arguments) async {
         RemoteEntry(path: file, isFolder: false).isMovie
         ? null
         : await File(file).readAsBytes(),
+    // Only reads the size of a PNG.
+    details: (file) async {
+      final bytes = await File(file).readAsBytes();
+      if (bytes.length < 24 || bytes[1] != 0x50 || bytes[2] != 0x4e) return {};
+      final header = ByteData.sublistView(bytes);
+      return {'width': header.getUint32(16), 'height': header.getUint32(20)};
+    },
     space: () async => {
       'Internal storage': (total: 16000000000, free: 2000000000),
     },

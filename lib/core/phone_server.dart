@@ -64,6 +64,9 @@ typedef AlbumList = Future<List<Album>> Function(MediaKind kind);
 /// A JPEG no larger than [size] pixels on its long edge, or null.
 typedef Thumbnailer = Future<Uint8List?> Function(String file, int size);
 
+/// What the photo or video says about itself, as [FileDetails] reads it.
+typedef Describer = Future<Map<String, Object?>> Function(String file);
+
 /// The HTTPS server that runs on the phone.
 class PhoneServer {
   PhoneServer({
@@ -73,6 +76,7 @@ class PhoneServer {
     required this.media,
     required this.albums,
     required this.thumbnail,
+    this.details,
     this.space,
     List<PairedPc> paired = const [],
     this.onChanged,
@@ -105,6 +109,7 @@ class PhoneServer {
 
   final _indexing = <Future<void>>{};
   final Thumbnailer thumbnail;
+  final Describer? details;
   final SearchRun Function(Map<String, String> roots, SearchQuery query) search;
 
   /// The search that runs for each PC.
@@ -305,8 +310,14 @@ class PhoneServer {
         final kind = _choice(MediaKind.values, query['kind'] ?? 'all');
         await _indexed();
         return _reply(request, {'albums': await albums(kind)});
+      case 'GET /v1/details':
+        final file = await tree.resolve(query['path'] ?? '');
+        if (await FileSystemEntity.type(file) != FileSystemEntityType.file) {
+          throw const FriendlyException('No such file.', status: 404);
+        }
+        return _reply(request, {'details': await details?.call(file) ?? {}});
       case 'GET /v1/thumbnail':
-        final size = int.parse(query['size'] ?? '256').clamp(64, 2048);
+        final size = int.parse(query['size'] ?? '256').clamp(64, 4096);
         final file = await tree.resolve(query['path'] ?? '');
         final bytes = await thumbnail(file, size);
         if (bytes == null) {

@@ -3,7 +3,6 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -11,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../core/models.dart';
 import '../core/video_relay.dart';
 import 'pc_state.dart';
+import 'zoom.dart';
 
 Future<void>? _library;
 
@@ -32,16 +32,22 @@ Future<void> _loadVideoLibrary() async {
 
 /// Plays a video that stays on the phone.
 class VideoView extends StatefulWidget {
-  const VideoView({super.key, required this.state, required this.entry});
+  const VideoView({
+    super.key,
+    required this.state,
+    required this.entry,
+    required this.zoom,
+  });
 
   final PcState state;
   final RemoteEntry entry;
+  final ZoomController zoom;
 
   @override
-  State<VideoView> createState() => _VideoViewState();
+  State<VideoView> createState() => VideoViewState();
 }
 
-class _VideoViewState extends State<VideoView> {
+class VideoViewState extends State<VideoView> {
   VideoRelay? _relay;
   Player? _player;
   VideoController? _controller;
@@ -49,17 +55,13 @@ class _VideoViewState extends State<VideoView> {
   Timer? _failure;
   String? _error;
 
-  /// Takes the keys, so that Space plays and pauses as soon as a video opens.
-  final _focus = FocusNode();
+  /// For the viewer, which has the keys.
+  void playOrPause() => _player?.playOrPause();
 
   @override
   void initState() {
     super.initState();
     widget.state.windows?.hidden.addListener(_pause);
-    // Asked for, because autofocus loses to the viewer around this.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
-    });
     _start();
   }
 
@@ -67,7 +69,6 @@ class _VideoViewState extends State<VideoView> {
   void dispose() {
     widget.state.windows?.hidden.removeListener(_pause);
     _stop();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -131,15 +132,7 @@ class _VideoViewState extends State<VideoView> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(LogicalKeyboardKey.space): () =>
-          _player?.playOrPause(),
-    },
-    child: Focus(focusNode: _focus, child: _content()),
-  );
-
-  Widget _content() {
+  Widget build(BuildContext context) {
     if (_error case final error?) {
       return Center(
         child: Column(
@@ -160,8 +153,9 @@ class _VideoViewState extends State<VideoView> {
     return Column(
       children: [
         Expanded(
-          child: GestureDetector(
-            onTap: player.playOrPause,
+          child: ZoomArea(
+            zoom: widget.zoom,
+            onClick: player.playOrPause,
             child: Video(controller: controller, controls: NoVideoControls),
           ),
         ),
