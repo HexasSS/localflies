@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
+
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -312,14 +314,24 @@ class PcClient {
     List<String> paths,
     String folder, {
     Clash clash = Clash.ask,
-  }) => _change('/v1/move', paths, {'folder': folder, 'clash': clash.name});
+  }) => _change(
+    '/v1/move',
+    paths,
+    optionsFor: (_) => {'folder': folder, 'clash': clash.name},
+  );
 
   /// Moves items to the phone's trash. Give [versions], from
   /// [RemoteEntry.version] by path, to keep files that changed since then.
   Future<List<ChangeResult>> trash(
     List<String> paths, {
     Map<String, String> versions = const {},
-  }) => _change('/v1/trash', paths, {'versions': versions});
+  }) => _change(
+    '/v1/trash',
+    paths,
+    optionsFor: (part) => {
+      'versions': {for (final path in part) path: ?versions[path]},
+    },
+  );
 
   Future<List<TrashedItem>> listTrash() =>
       _list('GET', '/v1/trash', 'items', TrashedItem.fromJson);
@@ -336,16 +348,16 @@ class PcClient {
   /// Sends long lists in parts, so that no single request takes very long.
   Future<List<ChangeResult>> _change(
     String route,
-    List<String> items, [
-    Map<String, Object> options = const {},
-  ]) async => [
-    for (var i = 0; i < items.length; i += 50)
+    List<String> items, {
+    Map<String, Object> Function(List<String> part)? optionsFor,
+  }) async => [
+    for (final part in items.slices(50))
       ...await _list(
         'POST',
         route,
         'results',
         ChangeResult.fromJson,
-        body: {...options, 'items': items.skip(i).take(50).toList()},
+        body: {...?optionsFor?.call(part), 'items': part},
         timeout: const Duration(minutes: 2),
       ),
   ];
@@ -372,15 +384,14 @@ class PcClient {
     ];
   }
 
-  /// How much of a file already arrived, and whether its name is taken.
-  Future<(int, bool)> uploadStatus(UploadTarget target) async {
+  Future<UploadStatus> uploadStatus(UploadTarget target) async {
     final json = await _client.json(
       'GET',
       '/v1/upload',
       query: target.toQuery(),
       headers: _auth,
     );
-    return (json['offset'] as int, json['taken'] as bool);
+    return UploadStatus.fromJson(json);
   }
 
   Future<void> discardUpload(UploadTarget target) => _client.json(

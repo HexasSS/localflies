@@ -27,8 +27,9 @@ jobs:
     steps:
       - name: Get the apps from the build
         run: |
-          gh run view "$BUILD" --json conclusion,workflowName,headBranch,headSha > run.json
-          jq -e '.conclusion == "success" and .workflowName == "Build" and .headBranch == "main"' run.json
+          gh run view "$BUILD" --json conclusion,event,workflowName,headBranch,headSha > run.json
+          # Builds of pull requests also run here, but were never reviewed.
+          jq -e '.event == "push" and .conclusion == "success" and .workflowName == "Build" and .headBranch == "main"' run.json
           gh run download "$BUILD" --name localfiles-android --dir android
           gh run download "$BUILD" --name localfiles-windows --dir localfiles
           mv android/app-release.apk "localfiles-$VERSION.apk"

@@ -291,6 +291,7 @@ class PhoneServer {
     Map<String, String> query,
     PairedPc pc,
   ) async {
+    bool isAllowed() => isRunning && paired.contains(pc);
     Future<Map<String, dynamic>> body() => _readBody(request, 1 << 20);
     List<String> items(Map<String, dynamic> body) => switch (body['items']) {
       final List items => [for (final item in items) _text(item)],
@@ -317,6 +318,7 @@ class PhoneServer {
           items(options),
           _text(options['folder']),
           _choice(Clash.values, options['clash']),
+          isAllowed: isAllowed,
         );
         return _reply(request, {'results': results});
       case 'POST /v1/trash':
@@ -326,21 +328,28 @@ class PhoneServer {
         final results = await changes.trash(
           items(options),
           versions: versions.map((path, it) => MapEntry(path, _text(it))),
+          isAllowed: isAllowed,
         );
         return _reply(request, {'results': results});
       case 'GET /v1/trash':
         return _reply(request, {'items': await changes.listTrash()});
       case 'POST /v1/trash/restore':
-        final results = await changes.restore(items(await body()));
+        final results = await changes.restore(
+          items(await body()),
+          isAllowed: isAllowed,
+        );
         return _reply(request, {'results': results});
       case 'POST /v1/trash/delete':
-        final results = await changes.deleteForever(items(await body()));
+        final results = await changes.deleteForever(
+          items(await body()),
+          isAllowed: isAllowed,
+        );
         return _reply(request, {'results': results});
       case 'GET /v1/upload':
-        final (offset, isTaken) = await changes.uploadStatus(
+        final status = await changes.uploadStatus(
           UploadTarget.fromQuery(query),
         );
-        return _reply(request, {'offset': offset, 'taken': isTaken});
+        return _reply(request, status.toJson());
       case 'DELETE /v1/upload':
         await changes.discardUpload(UploadTarget.fromQuery(query));
         return _reply(request, {'ok': true});
@@ -350,6 +359,7 @@ class PhoneServer {
           int.parse(query['offset'] ?? ''),
           _choice(Clash.values, query['clash']),
           request.timeout(bodyTimeout).map((chunk) => _whilePaired(pc, chunk)),
+          isAllowed: isAllowed,
         );
         return _reply(request, {'path': path});
     }

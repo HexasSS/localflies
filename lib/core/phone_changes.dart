@@ -15,6 +15,12 @@ class _Upload {
   Future<void> writing = Future.value();
 }
 
+/// Whether the PC that asked may still change things. Asked before every item,
+/// so removing the PC or stopping to share also stops a long change.
+typedef StillAllowed = bool Function();
+
+bool _always() => true;
+
 /// Everything that changes files on the phone.
 ///
 /// Nothing here overwrites or destroys a file, except [deleteForever], which
@@ -34,6 +40,10 @@ class PhoneChanges {
   /// Why an upload was refused half way. The PC often sees only a closed
   /// connection, so it hears the reason when it asks how to continue.
   final _refused = <String, FriendlyException>{};
+
+  /// Finished uploads by [UploadTarget.id]. When the last answer got lost, the
+  /// PC asks again and must learn that the file is there already.
+  final _finished = <String, String>{};
 
   /// Runs changes one after another, so that a check for a free name still
   /// holds when the name is used.
@@ -76,8 +86,9 @@ class PhoneChanges {
   Future<List<ChangeResult>> move(
     List<String> paths,
     String folder,
-    Clash clash,
-  ) => _each(paths, (path) async {
+    Clash clash, {
+    StillAllowed isAllowed = _always,
+  }) => _each(paths, isAllowed, (path) async {
     final source = await _source(path);
     final name = p.basename(source);
     final target = await tree.resolveChild(folder, name);
@@ -99,12 +110,14 @@ class PhoneChanges {
   Future<List<ChangeResult>> trash(
     List<String> paths, {
     Map<String, String> versions = const {},
-  }) => _each(paths, (path) async {
+    StillAllowed isAllowed = _always,
+  }) => _each(paths, isAllowed, (path) async {
     final source = await _source(path);
     if (versions[path] case final expected?) {
-      final stat = await File(source).stat();
+      final stat = await FileStat.stat(source);
       final now = '${stat.size}-${stat.modified.millisecondsSinceEpoch}';
-      if (now != expected) {
+      // Folders have no version. Their size and date say little.
+      if (stat.type == FileSystemEntityType.file && now != expected) {
         throw const FriendlyException(
           'It changed since you last looked, so it was kept.',
         );
@@ -131,38 +144,45 @@ class PhoneChanges {
 
   /// Puts items back where they were. If the name is taken by now, the item
   /// gets a number and nothing is replaced.
-  Future<List<ChangeResult>> restore(List<String> ids) =>
-      _each(ids, (id) async {
-        final (item, slot) = await _slot(id);
-        final folder = p.posix.dirname(item.original);
-        await _recreateFolder(folder);
-        final restored = await _place(
-          p.join(slot, 'item', item.entry.name),
-          folder,
-          item.entry.name,
-          Clash.keepBoth,
-        );
-        await Directory(slot).delete(recursive: true);
-        return restored;
-      });
+  Future<List<ChangeResult>> restore(
+    List<String> ids, {
+    StillAllowed isAllowed = _always,
+  }) => _each(ids, isAllowed, (id) async {
+    final (item, slot) = await _slot(id);
+    final folder = p.posix.dirname(item.original);
+    await _recreateFolder(folder);
+    final restored = await _place(
+      p.join(slot, 'item', item.entry.name),
+      folder,
+      item.entry.name,
+      Clash.keepBoth,
+    );
+    await Directory(slot).delete(recursive: true);
+    return restored;
+  });
 
   /// Cannot be undone. The PC must ask the person first.
-  Future<List<ChangeResult>> deleteForever(List<String> ids) =>
-      _each(ids, (id) async {
-        final (_, slot) = await _slot(id);
-        await Directory(slot).delete(recursive: true);
-        return null;
-      });
+  Future<List<ChangeResult>> deleteForever(
+    List<String> ids, {
+    StillAllowed isAllowed = _always,
+  }) => _each(ids, isAllowed, (id) async {
+    final (_, slot) = await _slot(id);
+    // The note goes last, so that what is left after an interruption can
+    // still be found and deleted.
+    await Directory(p.join(slot, 'item')).delete(recursive: true);
+    await Directory(slot).delete(recursive: true);
+    return null;
+  });
 
-  /// How much of an upload has already arrived, and whether its name is taken.
-  Future<(int, bool)> uploadStatus(UploadTarget target) async {
+  Future<UploadStatus> uploadStatus(UploadTarget target) async {
     SharedTree.checkName(target.name);
     final wanted = await tree.resolveChild(target.folder, target.name);
+    if (_refused.remove(target.id) case final reason?) throw reason;
     final part = File(await _partPath(target));
-    if (_refused.remove(part.path) case final reason?) throw reason;
-    return (
-      await part.exists() ? await part.length() : 0,
-      await _exists(wanted),
+    return UploadStatus(
+      offset: await part.exists() ? await part.length() : 0,
+      isTaken: await _exists(wanted),
+      finishedPath: _finished[target.id],
     );
   }
 
@@ -183,8 +203,9 @@ class PhoneChanges {
     UploadTarget target,
     int offset,
     Clash clash,
-    Stream<List<int>> body,
-  ) async {
+    Stream<List<int>> body, {
+    StillAllowed isAllowed = _always,
+  }) async {
     SharedTree.checkName(target.name);
     final wanted = await tree.resolveChild(target.folder, target.name);
     if (clash == Clash.ask && await _exists(wanted)) throw _taken;
@@ -217,18 +238,32 @@ class PhoneChanges {
         }
       });
     } on FriendlyException catch (reason) {
-      if (reason.status != 416) _refused[path] = reason;
+      if (reason.status != 416) _remember(_refused, target.id, reason);
       rethrow;
     } finally {
       if (identical(_uploads[path], upload)) _uploads.remove(path);
     }
     return _alone(() async {
+      if (_finished[target.id] case final path?) return path;
+      if (!isAllowed()) {
+        throw const FriendlyException('The phone stopped this change.');
+      }
       try {
-        return await _place(path, target.folder, target.name, clash);
+        final created = await _friendly(
+          () => _place(path, target.folder, target.name, clash),
+        );
+        _remember(_finished, target.id, created);
+        return created;
       } on _NameTaken {
         throw _taken;
       }
     });
+  }
+
+  /// Keeps the latest answers only.
+  static void _remember<T>(Map<String, T> answers, String id, T answer) {
+    if (answers.length >= 100) answers.remove(answers.keys.first);
+    answers[id] = answer;
   }
 
   static const _taken = FriendlyException(
@@ -315,20 +350,32 @@ class PhoneChanges {
         case Clash.keepBoth:
           target = await _freeName(target);
         case Clash.replace:
-          if (p.isWithin(target, source)) {
+          // Android's storage ignores case, so the comparison does too.
+          if (p.isWithin(target.toLowerCase(), source.toLowerCase())) {
             throw const FriendlyException(
               'A folder cannot be replaced by something inside it.',
             );
           }
           final old = '$folder/$name';
-          await _toTrash(await _source(old), old);
+          final trashed = await _toTrash(await _source(old), old);
+          try {
+            await _rename(source, target);
+          } catch (_) {
+            // The old item only makes way for one that really arrives.
+            await _rename(trashed, target);
+            await Directory(p.dirname(p.dirname(trashed)))
+                .delete(recursive: true);
+            rethrow;
+          }
+          return old;
       }
     }
     await _rename(source, target);
     return '$folder/${p.basename(target)}';
   }
 
-  Future<void> _toTrash(String source, String remotePath) async {
+  /// Returns where the item is now.
+  Future<String> _toTrash(String source, String remotePath) async {
     final root = await tree.resolve(remotePath.split('/').first);
     final trash = Directory(p.join(root, trashFolder));
     await trash.create();
@@ -351,8 +398,10 @@ class PhoneChanges {
       }),
       flush: true,
     );
+    final trashed = p.join(slot, 'item', p.basename(source));
     try {
-      await _rename(source, p.join(slot, 'item', p.basename(source)));
+      await _rename(source, trashed);
+      return trashed;
     } catch (_) {
       await Directory(slot).delete(recursive: true);
       rethrow;
@@ -371,37 +420,57 @@ class PhoneChanges {
   }
 
   Future<TrashedItem?> _readSlot(String rootName, String slot) async {
+    final List<FileSystemEntity> content;
     try {
-      final info = jsonDecode(
-        await File(p.join(slot, 'info.json')).readAsString(),
-      ) as Map<String, dynamic>;
-      final content = await Directory(p.join(slot, 'item'))
+      content = await Directory(p.join(slot, 'item'))
           .list(followLinks: false)
           .toList();
-      if (content.length != 1) return null;
-      final stat = await content.single.stat();
-      final id = p.basename(slot);
-      return TrashedItem(
-        id: id,
-        original: info['original'] as String,
-        trashed: DateTime.fromMillisecondsSinceEpoch(info['trashed'] as int),
-        fileCount: info['files'] as int,
-        entry: RemoteEntry(
-          path:
-              '$rootName/$trashFolder/$id/item/'
-              '${p.basename(content.single.path)}',
-          isFolder: content.single is Directory,
-          size: info['size'] as int,
-          modified: stat.modified,
-        ),
-      );
     } on FileSystemException {
       return null;
-    } on FormatException {
-      return null;
-    } on TypeError {
-      return null;
     }
+    if (content.length != 1) return null;
+    final item = content.single;
+    final name = p.basename(item.path);
+    final stat = await item.stat();
+    var original = '$rootName/Restored from trash/$name';
+    var trashed = stat.changed;
+    int? size;
+    int? files;
+    try {
+      final note = File(p.join(slot, 'info.json'));
+      if (jsonDecode(await note.readAsString()) case {
+        'original': final String path,
+        'trashed': final int time,
+        'size': final int bytes,
+        'files': final int count,
+      }) {
+        original = path;
+        trashed = DateTime.fromMillisecondsSinceEpoch(time);
+        size = bytes;
+        files = count;
+      }
+    } on FileSystemException {
+      // The note is lost. The item must still be found, or it would use up
+      // storage that nobody can free.
+    } on FormatException {
+      // Same.
+    }
+    if (size == null || files == null) {
+      (size, files) = await _measure(item.path);
+    }
+    final id = p.basename(slot);
+    return TrashedItem(
+      id: id,
+      original: original,
+      trashed: trashed,
+      fileCount: files,
+      entry: RemoteEntry(
+        path: '$rootName/$trashFolder/$id/item/$name',
+        isFolder: item is Directory,
+        size: size,
+        modified: stat.modified,
+      ),
+    );
   }
 
   /// Makes the folder a restored item belongs in, if it is gone.
@@ -415,12 +484,20 @@ class PhoneChanges {
 
   Future<List<ChangeResult>> _each(
     List<String> items,
+    StillAllowed isAllowed,
     Future<String?> Function(String) work,
   ) async => [
     // Each item waits its turn on its own, so a long list does not hold up
     // other changes.
     for (final item in items)
-      await _alone(() => _result(item, () => work(item))),
+      await _alone(
+        () => _result(item, () {
+          if (!isAllowed()) {
+            throw const FriendlyException('The phone stopped this change.');
+          }
+          return work(item);
+        }),
+      ),
   ];
 
   /// Turns what can go wrong with one item into its result.
@@ -496,6 +573,7 @@ class PhoneChanges {
 /// interrupted copy only continues with the same content.
 class UploadTarget {
   const UploadTarget({
+    required this.id,
     required this.folder,
     required this.name,
     required this.size,
@@ -503,6 +581,7 @@ class UploadTarget {
   });
 
   factory UploadTarget.fromQuery(Map<String, String> query) => UploadTarget(
+    id: query['id'] ?? '',
     folder: query['folder'] ?? '',
     name: query['name'] ?? '',
     size: int.parse(query['size'] ?? ''),
@@ -511,15 +590,45 @@ class UploadTarget {
     ),
   );
 
+  /// Names this one copy, so that copying the same file again later is new.
+  final String id;
   final String folder;
   final String name;
   final int size;
   final DateTime modified;
 
   Map<String, String> toQuery() => {
+    'id': id,
     'folder': folder,
     'name': name,
     'size': '$size',
     'modified': '${modified.millisecondsSinceEpoch}',
+  };
+}
+
+class UploadStatus {
+  const UploadStatus({
+    required this.offset,
+    required this.isTaken,
+    this.finishedPath,
+  });
+
+  factory UploadStatus.fromJson(Map<String, dynamic> json) => UploadStatus(
+    offset: json['offset'] as int,
+    isTaken: json['taken'] as bool,
+    finishedPath: json['finished'] as String?,
+  );
+
+  /// How much has already arrived.
+  final int offset;
+  final bool isTaken;
+
+  /// Where the file is, if this very copy is complete.
+  final String? finishedPath;
+
+  Map<String, dynamic> toJson() => {
+    'offset': offset,
+    'taken': isTaken,
+    'finished': ?finishedPath,
   };
 }

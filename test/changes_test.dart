@@ -71,6 +71,7 @@ void main() {
       isA<FriendlyException>().having((e) => e.status, 'status', 401),
     );
     final target = UploadTarget(
+      id: 'x',
       folder: 'S',
       name: 'x',
       size: 1,
@@ -157,6 +158,26 @@ void main() {
       await client.restore([trashed.id]);
       expect(onPhone('b/one (1).txt').readAsStringSync(), 'other');
     });
+
+    test('a failed replace keeps the old file in place', () async {
+      // Another storage, where Android cannot simply move a file to.
+      final card = await Directory('/dev/shm').createTemp('localfiles');
+      final file = File(p.join(card.path, 'one.txt'));
+      await file.writeAsString('on the card');
+      final changes = PhoneChanges(
+        SharedTree({'S': phone.path, 'Card': card.path}),
+      );
+      final results = await changes.move(
+        ['S/a/one.txt'],
+        'Card',
+        Clash.replace,
+      );
+      expect(results.single.error, contains('memory card'));
+      expect(await file.readAsString(), 'on the card');
+      expect(onPhone('a/one.txt').existsSync(), isTrue);
+      expect(await changes.listTrash(), isEmpty);
+      await card.delete(recursive: true);
+    }, skip: Directory('/dev/shm').existsSync() ? false : 'Needs two disks');
 
     test('never moves a folder into itself', () async {
       await put('a/in/x', 'x');
@@ -255,6 +276,42 @@ void main() {
         versions: {fresh.path: fresh.version},
       );
       expect(again.single.isDone, isTrue);
+    });
+
+    test('takes a listed folder with its version', () async {
+      final entry = (await client.list('S')).first;
+      final results = await client.trash(
+        [entry.path],
+        versions: {entry.path: entry.version},
+      );
+      expect(results.single.isDone, isTrue);
+    });
+
+    test('still finds an item whose note is lost', () async {
+      await client.trash(['S/a/one.txt', 'S/b/two.txt']);
+      for (final item in await client.listTrash()) {
+        final slot = p.join(phone.path, trashFolder, item.id);
+        await File(p.join(slot, 'info.json')).delete();
+      }
+      final items = await client.listTrash();
+      expect(items, hasLength(2));
+      expect(items.first.fileCount, 1);
+      await client.deleteForever([items.first.id]);
+      final back = await client.restore([items.last.id]);
+      expect(back.single.newPath, startsWith('S/Restored from trash/'));
+      expect(await client.listTrash(), isEmpty);
+    });
+
+    test('stops a long change when the PC is removed', () async {
+      for (var i = 0; i < 20; i++) {
+        await put('many/$i', '$i');
+      }
+      var asked = 0;
+      final results = await server.changes.trash([
+        for (var i = 0; i < 20; i++) 'S/many/$i',
+      ], isAllowed: () => ++asked <= 5);
+      expect(results.where((r) => r.isDone), hasLength(5));
+      expect(onPhone('many/5').existsSync(), isTrue);
     });
 
     test('deletes forever only what is in it', () async {
@@ -376,6 +433,69 @@ void main() {
       expect(onPhone('big.bin').readAsBytesSync(), big);
       expect((await client.listTrash()).single.original, 'S/big.bin');
       expect(hidden(), isEmpty);
+    });
+
+    test('learns that a file is complete when the answer got lost', () async {
+      final target = UploadTarget(
+        id: 'copy 1',
+        folder: 'S',
+        name: 'x',
+        size: 1,
+        modified: DateTime(2020),
+      );
+      Stream<List<int>> body() => Stream.value([65]);
+      await client.upload(target, 0, Clash.keepBoth, body());
+      final status = await client.uploadStatus(target);
+      expect(status.finishedPath, 'S/x');
+
+      final again = UploadTarget(
+        id: 'copy 2',
+        folder: 'S',
+        name: 'x',
+        size: 1,
+        modified: DateTime(2020),
+      );
+      expect((await client.uploadStatus(again)).finishedPath, isNull);
+      expect((await client.uploadStatus(again)).isTaken, isTrue);
+    });
+
+    test('refuses a file that changes while it is copied', () async {
+      final file = File(p.join(pc.path, 'big.bin'));
+      var changed = false;
+      final result = await uploader(
+        client,
+        onProgress: () {
+          if (changed) return;
+          changed = true;
+          file.writeAsBytesSync([1, 2, 3], mode: FileMode.append);
+        },
+      ).copy([file.path], 'S');
+      // The change comes before the file's turn, so the whole new file arrives.
+      expect(result.failed, isEmpty);
+      expect(onPhone('big.bin').lengthSync(), big.length + 3);
+
+      await onPhone('big.bin').delete();
+      changed = false;
+      late Uploader running;
+      running = uploader(
+        client,
+        onProgress: () {
+          if (changed || running.progress.bytesDone == 0) return;
+          changed = true;
+          file.writeAsBytesSync([4], mode: FileMode.append);
+        },
+      );
+      final second = await running.copy([file.path], 'S');
+      expect(second.failed.single, contains('changed'));
+      expect(onPhone('big.bin').existsSync(), isFalse);
+      expect(hidden(), isEmpty);
+    });
+
+    test('says that links are not copied', () async {
+      await Link(p.join(pc.path, 'link')).create(pc.path);
+      final result = await uploader(client)
+          .copy([p.join(pc.path, 'link'), p.join(pc.path, 'gone')], 'S');
+      expect(result.failed, hasLength(2));
     });
 
     test('cancelling leaves nothing behind', () async {
