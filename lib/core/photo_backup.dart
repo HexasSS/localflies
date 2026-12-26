@@ -36,6 +36,27 @@ class BackupHistory {
   }
 }
 
+/// A phone folder that the person chose to back up.
+class BackupAlbum {
+  const BackupAlbum({required this.id, required this.path});
+
+  BackupAlbum.of(Album album)
+    : this(id: album.id, path: p.posix.dirname(album.cover.path));
+
+  factory BackupAlbum.fromJson(Map<String, dynamic> json) =>
+      BackupAlbum(id: json['id'] as String, path: json['path'] as String);
+
+  /// The [Album.id].
+  final String id;
+
+  /// Where it is on the phone.
+  final String path;
+
+  String get name => p.posix.basename(path);
+
+  Map<String, dynamic> toJson() => {'id': id, 'path': path};
+}
+
 /// Why a file is not in the backup.
 class BackupFailure {
   const BackupFailure(this.version, this.message, {this.isTooLarge = false});
@@ -78,6 +99,7 @@ class PhotoBackup {
     required this.client,
     required this.folder,
     required this.history,
+    this.albums,
     BackupHistory? ignored,
     this.earlierFailures = const {},
     this.reconnect,
@@ -99,6 +121,9 @@ class PhotoBackup {
   /// Each phone folder with photos gets a folder of its own in here.
   final String folder;
   final BackupHistory history;
+
+  /// Takes photos from these only, by [Album.id]. Null takes all.
+  final Set<String>? albums;
 
   /// Files that the person did not want in the backup.
   final BackupHistory ignored;
@@ -136,8 +161,8 @@ class PhotoBackup {
     _copier?.cancel();
   }
 
-  /// Looks at every photo when [full], and otherwise only at the newest ones,
-  /// until a page has nothing new. Throws [ConnectionLostException] when the
+  /// Looks at every photo when [full], and otherwise only at the newest ones of
+  /// each album, until a page has nothing new. Throws [ConnectionLostException] when the
   /// phone stays away. The next round then continues.
   Future<void> run({required bool full}) async {
     final files = await _findNew(full);
@@ -186,10 +211,27 @@ class PhotoBackup {
   Future<List<RemoteEntry>> _findNew(bool full) async {
     final found = <String, RemoteEntry>{};
     final folders = <String, Set<String>?>{};
+    for (final album in albums ?? const {null}) {
+      await _findNewIn(album, full, found, folders);
+    }
+    return found.values.toList();
+  }
+
+  /// Each album is asked for by itself. In a list of everything, many new
+  /// photos of other albums could hide a new one of this album.
+  Future<void> _findNewIn(
+    String? album,
+    bool full,
+    Map<String, RemoteEntry> found,
+    Map<String, Set<String>?> folders,
+  ) async {
     for (var offset = 0; ; offset += pageSize) {
       final page = await _connection.run(
-        (client) =>
-            client.media(const MediaFilter(), offset: offset, limit: pageSize),
+        (client) => client.media(
+          MediaFilter(album: album),
+          offset: offset,
+          limit: pageSize,
+        ),
       );
       isConnected = true;
       onProgress?.call();
@@ -216,7 +258,6 @@ class PhotoBackup {
       }
       if (page.length < pageSize || (!full && !hasNew)) break;
     }
-    return found.values.toList();
   }
 
   /// Whether [known] has this file under another path, and if so, updates it.

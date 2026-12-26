@@ -53,6 +53,7 @@ void main() {
 
   PhotoBackup backup({
     PcClient? using,
+    Set<String>? albums,
     BackupHistory? ignored,
     Map<String, BackupFailure> earlierFailures = const {},
     int pageSize = 200,
@@ -63,6 +64,7 @@ void main() {
     client: () => using ?? client,
     folder: pc.path,
     history: history,
+    albums: albums,
     ignored: ignored,
     earlierFailures: earlierFailures,
     pageSize: pageSize,
@@ -83,9 +85,13 @@ void main() {
       deviceName: 'Phone',
       tree: tree,
       albums: (_) async => [],
-      media: (_, offset, limit) async {
+      media: (filter, offset, limit) async {
         listed++;
-        final all = await scan(tree, shared.path);
+        final all = (await scan(tree, shared.path)).where(
+          (entry) =>
+              filter.album == null ||
+              p.posix.dirname(entry.path) == filter.album,
+        );
         return all.skip(offset).take(limit).toList();
       },
       thumbnail: (_, _) async => Uint8List(0),
@@ -218,6 +224,31 @@ void main() {
     expect((await copies()).keys, isNot(contains('Camera/0.jpg')));
     await backup(pageSize: 2).run(full: true);
     expect(await copies(), hasLength(8));
+  });
+
+  test('takes only the chosen folders, not ones with the same name', () async {
+    await photo('DCIM/Camera/a.jpg', 'one');
+    await photo('Old/Camera/b.jpg', 'two');
+    await photo('DCIM/Camera/Trip/c.jpg', 'three');
+    await backup(albums: {'S/DCIM/Camera'}).run(full: true);
+    expect(await copies(), {'Camera/a.jpg': 'one'});
+    // Choosing more later adds what is missing, and nothing twice.
+    final more = backup(albums: {'S/DCIM/Camera', 'S/Old/Camera'});
+    await more.run(full: true);
+    expect(more.filesDone, 1);
+    expect(await copies(), {'Camera/a.jpg': 'one', 'Camera/b.jpg': 'two'});
+  });
+
+  test('new photos elsewhere do not hide one in a chosen folder', () async {
+    await photo('DCIM/Camera/old.jpg', 'old', DateTime(2026, 1, 1));
+    const albums = {'S/DCIM/Camera'};
+    await backup(albums: albums, pageSize: 2).run(full: true);
+    await photo('DCIM/Camera/new.jpg', 'new', DateTime(2026, 1, 2));
+    for (var day = 3; day <= 8; day++) {
+      await photo('WhatsApp/$day.jpg', '$day', DateTime(2026, 1, day));
+    }
+    await backup(albums: albums, pageSize: 2).run(full: false);
+    expect((await copies()).keys, {'Camera/old.jpg', 'Camera/new.jpg'});
   });
 
   test('a later round continues a file where the connection broke', () async {
@@ -426,6 +457,45 @@ void main() {
       );
       expect(state.backup.isOn, isFalse);
       expect(state.backup.folder, pc.path);
+    });
+
+    test('keeps the chosen folders, and can change them', () async {
+      await photo('DCIM/Camera/a.jpg', 'one');
+      await photo('Pictures/Trip/b.jpg', 'two');
+      await photo('WhatsApp/c.jpg', 'three');
+      const camera = BackupAlbum(id: 'S/DCIM/Camera', path: 'S/DCIM/Camera');
+      const trip = BackupAlbum(id: 'S/Pictures/Trip', path: 'S/Pictures/Trip');
+      await state.usePhone(phone);
+      await state.backup.setUp(pc.path, onlyNew: false, albums: [camera]);
+      await settled();
+      expect(await copies(), {'Camera/a.jpg': 'one'});
+
+      await state.backup.chooseAlbums([trip]);
+      await settled();
+      expect(await copies(), {'Camera/a.jpg': 'one', 'Trip/b.jpg': 'two'});
+      state.backup.dispose();
+      state.client?.close();
+
+      state = PcState(JsonStore(temp.path, 'pc.json'));
+      await state.load();
+      expect(state.backup.albums!.single.path, trip.path);
+      await state.backup.look();
+      expect(await copies(), hasLength(2));
+
+      await state.backup.chooseAlbums(null);
+      await settled();
+      expect(await copies(), hasLength(3));
+    });
+
+    test('choosing folders does not turn the backup on', () async {
+      await photo('DCIM/Camera/a.jpg', 'one');
+      await state.usePhone(phone);
+      await state.backup.setUp(pc.path, onlyNew: true);
+      await settled();
+      await state.backup.turnOff();
+      await state.backup.chooseAlbums(null);
+      expect(state.backup.status, BackupStatus.off);
+      expect(state.backup.running, isNull);
     });
 
     test('waits for a yes when the same phone is paired again', () async {

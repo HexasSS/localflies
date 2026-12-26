@@ -24,7 +24,7 @@ enum BackupStatus {
 
 /// The automatic photo backup: its settings, and when it runs.
 class BackupState extends ChangeNotifier {
-  BackupState(this._pc, this._store);
+  BackupState(this.pc, this._store);
 
   /// How often to look for new photos.
   static const interval = Duration(minutes: 2);
@@ -35,7 +35,7 @@ class BackupState extends ChangeNotifier {
   /// When to try again after some files failed or the backup was blocked.
   static const retryInterval = Duration(minutes: 30);
 
-  final PcState _pc;
+  final PcState pc;
   final JsonStore _store;
   Timer? _timer;
   PhotoBackup? _running;
@@ -52,6 +52,10 @@ class BackupState extends ChangeNotifier {
 
   /// Where the photos go. Null until the backup is set up.
   String? folder;
+
+  /// The phone folders to back up. Null backs up all, also ones that are new
+  /// later.
+  List<BackupAlbum>? albums;
 
   /// When the backup of only new photos was set up. Null when it takes all.
   DateTime? since;
@@ -74,7 +78,7 @@ class BackupState extends ChangeNotifier {
 
   BackupStatus get status {
     if (!isOn) return BackupStatus.off;
-    if (_phoneId == null || _phoneId != _pc.client?.phone.fingerprint) {
+    if (_phoneId == null || _phoneId != pc.client?.phone.fingerprint) {
       return BackupStatus.otherPhone;
     }
     if (_running?.isConnected ?? false) return BackupStatus.running;
@@ -89,6 +93,13 @@ class BackupState extends ChangeNotifier {
     isOn = saved['on'] as bool;
     _phoneId = saved['phone'] as String?;
     folder = saved['folder'] as String?;
+    albums = switch (saved['albums']) {
+      final List chosen => [
+        for (final album in chosen)
+          BackupAlbum.fromJson(album as Map<String, dynamic>),
+      ],
+      _ => null,
+    };
     since = _date(saved['since']);
     lastFinished = _date(saved['finished']);
     _history = BackupHistory((saved['files'] as Map).cast<String, String>());
@@ -105,6 +116,7 @@ class BackupState extends ChangeNotifier {
       'on': isOn,
       'phone': _phoneId,
       'folder': folder,
+      'albums': albums,
       'since': since?.millisecondsSinceEpoch,
       'finished': lastFinished?.millisecondsSinceEpoch,
       'files': _history.versions,
@@ -115,10 +127,14 @@ class BackupState extends ChangeNotifier {
   /// Turns the backup on with these choices. Another folder starts an empty
   /// backup there. The old one stays as it is. With [onlyNew] the phone must be
   /// reachable, and nothing changes when it is not.
-  Future<void> setUp(String folder, {required bool onlyNew}) async {
+  Future<void> setUp(
+    String folder, {
+    required bool onlyNew,
+    List<BackupAlbum>? albums,
+  }) async {
     final ignored = onlyNew
         ? await photosOnPhone(
-            (offset, limit) => _pc.ask(
+            (offset, limit) => pc.ask(
               (client) => client.media(
                 const MediaFilter(),
                 offset: offset,
@@ -135,15 +151,31 @@ class BackupState extends ChangeNotifier {
       lastFinished = null;
     }
     this.folder = folder;
+    this.albums = albums;
     since = onlyNew ? DateTime.now() : null;
     await turnOn();
+  }
+
+  /// Backs up other phone folders from now on, or all with null. What is in the
+  /// backup already stays there.
+  Future<void> chooseAlbums(List<BackupAlbum>? albums) async {
+    this.albums = albums;
+    _nextFull = DateTime(0);
+    failed = const {};
+    final stopped = _stop();
+    await _save();
+    await stopped;
+    // The stopped round has left its own marks.
+    _nextFull = DateTime(0);
+    failed = const {};
+    _schedule();
   }
 
   /// Continues with the choices made before, for the phone that is paired now.
   Future<void> turnOn() async {
     await _stop();
     isOn = true;
-    _phoneId = _pc.client?.phone.fingerprint;
+    _phoneId = pc.client?.phone.fingerprint;
     _nextFull = DateTime(0);
     failed = const {};
     await _save();
@@ -212,15 +244,15 @@ class BackupState extends ChangeNotifier {
     final backup = _running = PhotoBackup(
       phoneId: phoneId,
       // Never another phone, even when one is paired halfway.
-      client: () =>
-          _pc.client?.phone.fingerprint == phoneId ? _pc.client : null,
-      reconnect: _pc.relocate,
+      client: () => pc.client?.phone.fingerprint == phoneId ? pc.client : null,
+      reconnect: pc.relocate,
       folder: folder,
       history: _history,
+      albums: albums?.map((album) => album.id).toSet(),
       ignored: _ignored,
       earlierFailures: failed,
       // What the person copies by hand goes first.
-      isPaused: () => _pc.copier != null,
+      isPaused: () => pc.copier != null,
       onProgress: _onProgress,
     );
     _notBefore = DateTime(0);
