@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/copier.dart';
 import 'package:localfiles/core/duplicates.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
@@ -8,6 +9,7 @@ import 'package:localfiles/core/storage_scan.dart';
 import 'package:localfiles/core/store.dart';
 import 'package:localfiles/pc/duplicates_view.dart';
 import 'package:localfiles/pc/pc_state.dart';
+import 'package:localfiles/pc/phone_scan.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Answers like a phone, without a network.
@@ -36,20 +38,33 @@ class _Phone extends PcClient {
     modified: DateTime(2025),
   );
 
+  var isSearching = false;
+  var fails = false;
+
+  @override
+  Future<StorageStatus> storageStatus() async =>
+      StorageStatus(state: ScanState.done, finished: DateTime(2026));
+
   @override
   Future<List<RemoteEntry>> list(String path) async => [];
 
   @override
-  Future<DuplicateStatus> duplicates() async => DuplicateStatus(
-    state: finished == null ? ScanState.none : ScanState.done,
-    finished: finished,
-    groups: finished == null ? [] : groups,
-    extra: FolderTotal(),
-  );
+  Future<DuplicateStatus> duplicates() async => fails
+      ? throw const FriendlyException('Lost.')
+      : DuplicateStatus(
+          state: isSearching
+              ? ScanState.running
+              : finished == null
+              ? ScanState.none
+              : ScanState.done,
+          finished: finished,
+          groups: finished == null ? [] : groups,
+          extra: FolderTotal(),
+        );
 
   @override
   Future<DuplicateStatus> findDuplicates() {
-    finished = DateTime(2026);
+    isSearching = true;
     return duplicates();
   }
 
@@ -73,15 +88,25 @@ void main() {
 
   setUp(() => phone = _Phone());
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> showSearching(WidgetTester tester) async {
     addTearDown(phone.close);
     state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = phone;
+    final scan = PhoneScan(state);
+    addTearDown(scan.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: DuplicatesView(state: state)),
+        home: Scaffold(
+          body: DuplicatesView(state: state, scan: scan),
+        ),
       ),
     );
+    await tester.pump();
+    await tester.pump();
+  }
+
+  Future<void> show(WidgetTester tester) async {
+    await showSearching(tester);
     await tester.pumpAndSettle();
   }
 
@@ -126,6 +151,21 @@ void main() {
     expect(find.text('No duplicates found.'), findsOneWidget);
   });
 
+  testWidgets('nothing is deleted while a copy runs', (tester) async {
+    await show(tester);
+    state
+      ..copier = Copier(
+        phoneId: '',
+        client: () => phone,
+        onClash: (_) async => Clash.skip,
+      )
+      ..notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Delete 2 extra files'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move to trash'), findsNothing);
+  });
+
   testWidgets('a reload keeps the choice and never selects all', (
     tester,
   ) async {
@@ -157,6 +197,29 @@ void main() {
     await show(tester);
     expect(find.byType(Checkbox), findsNothing);
     await tester.tap(find.text('Find duplicates'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Looking for new files first'), findsOneWidget);
+
+    // The search goes on while another page is open.
+    await tester.pumpWidget(const SizedBox());
+    phone
+      ..isSearching = false
+      ..finished = DateTime(2026);
+    await show(tester);
+    expect(find.byType(Checkbox), findsNWidgets(3));
+  });
+
+  testWidgets('a poll that fails does not lose the search', (tester) async {
+    phone.isSearching = true;
+    await showSearching(tester);
+    phone.fails = true;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    phone
+      ..fails = false
+      ..isSearching = false;
+    await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(find.byType(Checkbox), findsNWidgets(3));
   });

@@ -264,7 +264,9 @@ class _CleanViewState extends State<CleanView> {
   }
 
   Widget _content() {
-    if (_group == null) return DuplicatesView(state: widget.state);
+    if (_group == null) {
+      return DuplicatesView(state: widget.state, scan: widget.scan);
+    }
     if (_error case final error?) {
       return LoadError(message: error, onRetry: _load);
     }

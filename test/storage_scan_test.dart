@@ -330,6 +330,15 @@ void main() {
       expect((list.total.files, list.total.bytes), (1, 400));
     });
 
+    test('a file that grew is still among the largest', () async {
+      await put('Download/a.pdf', 400);
+      await scan();
+      await put('Download/a.pdf', 9000);
+      await client.cleanTotals(const CleanFilter(days: 0));
+      final largest = (await client.largestFiles()).map((file) => file.name);
+      expect(largest, contains('a.pdf'));
+    });
+
     test('totals leave out what other apps removed', () async {
       const any = CleanFilter(days: 0);
       await put('Download/a.pdf', 400);

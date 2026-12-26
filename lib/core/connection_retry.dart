@@ -33,13 +33,16 @@ class ConnectionRetry {
   /// Raise this as data moves. Any progress resets the count, so a long file
   /// survives any number of drops.
   int bytesMoved = 0;
-  bool _cancelled = false;
+  final _cancelled = Completer<void>();
 
-  bool get isCancelled => _cancelled;
-  void cancel() => _cancelled = true;
+  bool get isCancelled => _cancelled.isCompleted;
+  Future<void> get whenCancelled => _cancelled.future;
+  void cancel() {
+    if (!isCancelled) _cancelled.complete();
+  }
 
   void checkCancelled() {
-    if (_cancelled) throw CopyCancelled();
+    if (isCancelled) throw CopyCancelled();
   }
 
   Future<T> run<T>(Future<T> Function(PcClient) work) async {

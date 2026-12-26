@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -33,6 +34,9 @@ class CopyProgress {
 
   /// The current file is complete and is being compared with the phone's.
   bool isChecking = false;
+
+  /// Everything is copied, and the originals are going to the trash.
+  bool isTrashing = false;
   final List<String> failed = [];
   int skipped = 0;
 
@@ -121,6 +125,8 @@ class Copier implements RunningCopy {
       progress.bytesDone = before + entry.size;
       _report();
     }
+    // Too late for a plain copy, but not for what follows a checked one.
+    if (verify) _connection.checkCancelled();
     return progress;
   }
 
@@ -149,10 +155,9 @@ class Copier implements RunningCopy {
   Future<void> _copyFile(RemoteEntry entry, String wanted) async {
     var target = wanted;
     var replace = false;
+    if (verify && await _isAlreadyHere(entry, target)) return;
     if (_written.contains(target.toLowerCase())) {
       target = await _freeName(target);
-    } else if (verify && await _isSame(entry, target)) {
-      return;
     } else if (await _exists(target)) {
       switch (await onClash(target)) {
         case Clash.skip || Clash.ask:
@@ -168,17 +173,7 @@ class Copier implements RunningCopy {
     final part = await _connection.run(
       (client) => _fetch(client, entry, target, start),
     );
-    String? version;
-    if (verify) {
-      version = await _matchingVersion(entry, part);
-      if (version == null) {
-        await part.delete();
-        throw const FriendlyException(
-          'The copy was not identical, so it was discarded. The file is still '
-          'on the phone.',
-        );
-      }
-    }
+    final version = verify ? await _check(entry, part) : null;
     if (!replace && await _exists(target)) target = await _freeName(target);
     await part.rename(target);
     _written.add(target.toLowerCase());
@@ -192,30 +187,71 @@ class Copier implements RunningCopy {
     }
   }
 
-  /// Whether an earlier copy already put this file at [target].
-  Future<bool> _isSame(RemoteEntry entry, String target) async {
-    final file = File(target);
-    if (await FileSystemEntity.type(target) != FileSystemEntityType.file ||
-        await file.length() != entry.size) {
-      return false;
+  /// Whether an earlier copy already put this file at [target], or next to it
+  /// under a numbered name.
+  Future<bool> _isAlreadyHere(RemoteEntry entry, String target) async {
+    ({String sha256, String version})? there;
+    await for (final path in _numbered(target)) {
+      if (!await _exists(path)) return false;
+      final file = File(path);
+      if (_written.contains(path.toLowerCase()) ||
+          await FileSystemEntity.type(path) != FileSystemEntityType.file ||
+          await file.length() != entry.size) {
+        continue;
+      }
+      final isSame = await _checking(() async {
+        there ??= await _hashOnPhone(entry);
+        final stop = _connection.whenCancelled;
+        return await hashFile(path, stop: stop) == there!.sha256;
+      });
+      if (!isSame) continue;
+      _written.add(path.toLowerCase());
+      verified[entry.path] = there!.version;
+      return true;
     }
-    final version = await _matchingVersion(entry, file);
-    if (version == null) return false;
-    _written.add(target.toLowerCase());
-    verified[entry.path] = version;
-    return true;
+    return false;
   }
 
-  /// The version of the phone's file that [local] is identical to, or null.
-  Future<String?> _matchingVersion(RemoteEntry entry, File local) async {
+  /// The version of the phone's file that [part] is identical to. Throws when
+  /// it is not. Then only a lost connection leaves [part] behind, to continue
+  /// with.
+  Future<String> _check(RemoteEntry entry, File part) => _checking(() async {
+    final stop = Completer<void>();
+    // Both sides read at the same time.
+    final here = hashFile(part.path, stop: stop.future)..ignore();
+    try {
+      final there = await _hashOnPhone(entry);
+      final isSame = await Future.any([
+        here.then((hash) => hash == there.sha256),
+        _connection.whenCancelled.then<bool>((_) => throw CopyCancelled()),
+      ]);
+      if (isSame) return there.version;
+      throw const FriendlyException(
+        'The copy was not identical, so it was discarded. The file is still '
+        'on the phone.',
+      );
+    } catch (error) {
+      // Windows only deletes files that nobody reads. That also goes for a
+      // later try, so reading ends here in any case.
+      stop.complete();
+      await here.then<void>((_) {}, onError: (Object _) {});
+      if (error is! ConnectionLostException) await part.delete();
+      rethrow;
+    }
+  });
+
+  Future<({String sha256, String version})> _hashOnPhone(RemoteEntry entry) =>
+      _connection.run(
+        (client) => client.hash(entry.path, stop: _connection.whenCancelled),
+      );
+
+  Future<T> _checking<T>(Future<T> Function() work) async {
     progress.isChecking = true;
     _report();
     try {
-      // Both sides read at the same time.
-      final here = hashFile(local.path)..ignore();
-      final there = await _connection.run((client) => client.hash(entry.path));
+      final result = await work();
       _connection.checkCancelled();
-      return await here == there.sha256 ? there.version : null;
+      return result;
     } finally {
       progress.isChecking = false;
     }
@@ -284,11 +320,19 @@ class Copier implements RunningCopy {
       await FileSystemEntity.type(path) != FileSystemEntityType.notFound;
 
   static Future<String> _freeName(String path) async {
+    await for (final candidate in _numbered(path).skip(1)) {
+      if (!await _exists(candidate)) return candidate;
+    }
+    throw StateError('Names never run out');
+  }
+
+  /// The path itself, then "name (1)", "name (2)" and so on.
+  static Stream<String> _numbered(String path) async* {
+    yield path;
     final base = p.withoutExtension(path);
     final extension = p.extension(path);
     for (var number = 1; ; number++) {
-      final candidate = '$base ($number)$extension';
-      if (!await _exists(candidate)) return candidate;
+      yield '$base ($number)$extension';
     }
   }
 
