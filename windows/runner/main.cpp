@@ -2,6 +2,7 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include "background.h"
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -17,6 +18,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+  const std::wstring arguments = command_line;
+  const bool in_tray =
+      arguments.find(Background::kTrayArgument) != std::wstring::npos;
+  const bool minimized =
+      arguments.find(Background::kMinimizedArgument) != std::wstring::npos;
+  // Twice at once, the two would write over each other's backup records.
+  if (!Background::ClaimSingleInstance(L"localflies", in_tray || minimized)) {
+    ::CoUninitialize();
+    return EXIT_SUCCESS;
+  }
+
   flutter::DartProject project(L"data");
 
   std::vector<std::string> command_line_arguments =
@@ -24,7 +36,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project,
+                       in_tray     ? FlutterWindow::Start::kInTray
+                       : minimized ? FlutterWindow::Start::kMinimized
+                                   : FlutterWindow::Start::kShown);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"localflies", origin, size)) {

@@ -3,16 +3,22 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
 
 #include <memory>
 
+#include "background.h"
 #include "win32_window.h"
 
-// A window that does nothing but host a Flutter view.
+// A window that hosts a Flutter view, and can go on running while hidden.
 class FlutterWindow : public Win32Window {
  public:
+  // How the window first appears.
+  enum class Start { kShown, kMinimized, kInTray };
+
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  FlutterWindow(const flutter::DartProject& project, Start start);
   virtual ~FlutterWindow();
 
  protected:
@@ -23,6 +29,13 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Answers the Dart side about starting with Windows and the icon.
+  void ListenToSettings();
+
+  Start start_;
+  Background background_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+
   // The project to run.
   flutter::DartProject project_;
 

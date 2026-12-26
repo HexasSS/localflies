@@ -55,6 +55,7 @@ class _VideoViewState extends State<VideoView> {
   @override
   void initState() {
     super.initState();
+    widget.state.windows?.hidden.addListener(_pause);
     // Asked for, because autofocus loses to the viewer around this.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
@@ -64,10 +65,14 @@ class _VideoViewState extends State<VideoView> {
 
   @override
   void dispose() {
+    widget.state.windows?.hidden.removeListener(_pause);
     _stop();
     _focus.dispose();
     super.dispose();
   }
+
+  /// The window went to the icon near the clock. Sound must not go on there.
+  void _pause() => _player?.pause();
 
   void _stop() {
     _errors?.cancel();

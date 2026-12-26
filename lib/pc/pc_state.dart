@@ -11,6 +11,7 @@ import '../core/pc_client.dart';
 import '../core/store.dart';
 import '../core/uploader.dart';
 import 'backup_state.dart';
+import 'windows_settings.dart';
 
 /// Words for the person, whatever went wrong.
 String explain(Object error) => switch (error) {
@@ -25,10 +26,13 @@ String explain(Object error) => switch (error) {
 
 /// The paired phone and the copy that is running.
 class PcState extends ChangeNotifier {
-  PcState(this._store, {this.findPort = discoveryPort});
+  PcState(this._store, {this.findPort = discoveryPort, this.windows});
 
   final JsonStore _store;
   final int findPort;
+
+  /// Null on anything but Windows.
+  final WindowsSettings? windows;
   PcClient? client;
   RunningCopy? copier;
   late final backup = BackupState(this, _store.beside('backup.json'));

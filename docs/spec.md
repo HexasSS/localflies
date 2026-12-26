@@ -111,7 +111,8 @@ address. Answers to that question are not trusted.
    only new ones. New is everything that was not on the phone at that moment,
    whatever its date. It can be turned off at any time.
 2. The PC does the work: it looks for new photos every two minutes. That needs
-   the PC app open, sharing on, and the same network. The Backup page says so,
+   the PC app running, sharing on, and the same network (see Running in the
+   background). The Backup page says so,
    and says what it is waiting for. Usually it looks at the newest photos only,
    and at all of them when it starts, every six hours, and after a problem.
 3. It only copies. It never changes the phone, and never replaces or deletes a
@@ -130,6 +131,19 @@ address. Answers to that question are not trusted.
    more use.
 8. After another phone is paired, or the same one again, the backup waits until
    the person continues it.
+
+## Running in the background
+
+The Backup page on Windows has two switches, both off at first.
+
+1. **Start with Windows** opens the app when the person signs in, minimized, or
+   hidden if the other switch is on too. The entry is rewritten each time the
+   app opens, so it follows the folder of the version used last.
+2. **Keep running near the clock** makes closing the window hide it. The icon
+   opens it again, and its menu quits. A video that was playing pauses.
+3. The app runs only once. Opening it again shows the running window. Opening it
+   from another folder, as after an update, asks before it closes the running
+   one. Versions before this one are not noticed.
 
 ## Search
 

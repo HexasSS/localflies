@@ -56,6 +56,9 @@ jobs:
       - run: flutter pub get
       - run: flutter test
       - run: flutter build windows --release
+      - name: Try starting, hiding and quitting it
+        shell: pwsh
+        run: tool/check_windows_background.ps1 build/windows/x64/runner/Release
       - uses: actions/upload-artifact@v4
         with:
           name: localflies-windows

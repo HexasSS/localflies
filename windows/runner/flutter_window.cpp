@@ -4,8 +4,8 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project, Start start)
+    : start_(start), project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -26,9 +26,17 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  ListenToSettings();
+  background_.Attach(GetHandle(), start_ == Start::kInTray, [this]() {
+    channel_->InvokeMethod("hidden", nullptr);
+  });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (start_ == Start::kShown) {
+      this->Show();
+    } else if (start_ == Start::kMinimized) {
+      ShowWindow(GetHandle(), SW_SHOWMINNOACTIVE);
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -39,7 +47,36 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::ListenToSettings() {
+  channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "localfiles/windows",
+          &flutter::StandardMethodCodec::GetInstance());
+  channel_->SetMethodCallHandler([this](const auto& call, auto result) {
+    const auto* values =
+        std::get_if<flutter::EncodableMap>(call.arguments());
+    if (call.method_name() != "apply" || !values) {
+      result->NotImplemented();
+      return;
+    }
+    const auto is = [values](const char* name) {
+      const auto found = values->find(flutter::EncodableValue(name));
+      if (found == values->end()) return false;
+      const bool* value = std::get_if<bool>(&found->second);
+      return value && *value;
+    };
+    if (!background_.Apply(is("startWithWindows"), is("keepInTray"),
+                           is("turnedOn"))) {
+      result->Error("refused", "Windows did not save the setting.");
+      return;
+    }
+    result->Success(
+        flutter::EncodableValue(Background::IsStartBlocked()));
+  });
+}
+
 void FlutterWindow::OnDestroy() {
+  channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,6 +88,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Before Flutter, which would end the app when the window is closed.
+  if (const std::optional<LRESULT> handled =
+          background_.Handle(message, wparam, lparam)) {
+    return *handled;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
