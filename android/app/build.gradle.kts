@@ -1,3 +1,5 @@
+import java.security.KeyStore
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -33,11 +35,16 @@ android {
 
     val keystore = System.getenv("ANDROID_KEYSTORE")
     if (keystore != null) {
+        val password = System.getenv("ANDROID_KEYSTORE_PASSWORD").orEmpty()
+        val keys = KeyStore.getInstance("PKCS12")
+        file(keystore).inputStream().use { keys.load(it, password.toCharArray()) }
         signingConfigs.create("release") {
             storeFile = file(keystore)
-            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias = "localfiles"
-            keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            storeType = "PKCS12"
+            storePassword = password
+            // Windows names the key itself when tool/make_signing_key.ps1 makes it.
+            keyAlias = keys.aliases().toList().single()
+            keyPassword = password
         }
     }
 
