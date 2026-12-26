@@ -54,7 +54,9 @@ try {
   $held = New-Object Threading.Mutex($true, 'Local\localfiles-pc')
   $first = Start-App $exe
   Start-Sleep -Seconds 3
-  if ($first.HasExited -or (Window) -ne [IntPtr]::Zero) { throw 'Did not wait.' }
+  if ($first.HasExited -or (Window) -ne [IntPtr]::Zero) {
+    throw "Did not wait: ended=$($first.HasExited) code=$($first.ExitCode) window=$(Window)"
+  }
   $held.ReleaseMutex()
   $held.Dispose()
   Wait-For 'it starts once the other lets go' { [Win]::IsWindowVisible((Window)) }
