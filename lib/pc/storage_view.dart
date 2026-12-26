@@ -109,14 +109,20 @@ class _StorageViewState extends State<StorageView> {
 
   void _scan() => _refresh((client) => client.scanStorage());
 
-  /// Loads what the current section shows.
-  Future<void> _load() async {
+  /// Shows the change in the list. Sizes stay as the last scan found them.
+  void _reload() {
+    if (_status?.finished != null) _load(keep: true);
+  }
+
+  /// Loads what the current section shows. With [keep], the old list stays
+  /// until the new one is here.
+  Future<void> _load({bool keep = false}) async {
     final request = ++_request;
     final section = _section;
     setState(() {
       _contentError = null;
-      _folder = null;
-      _largest = null;
+      if (!keep) _folder = null;
+      if (!keep) _largest = null;
     });
     try {
       switch (section) {
