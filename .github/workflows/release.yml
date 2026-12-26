@@ -34,10 +34,20 @@ jobs:
           gh run download "$BUILD" --name localflies-windows --dir localflies
           mv android/app-release.apk "localflies-$VERSION.apk"
           zip -qr "localflies-$VERSION-windows.zip" localflies
+      - name: Check which key signed the phone app
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs "localflies-$VERSION.apk" | tee signer.txt
+          # A build without the permanent key uses a debug key made for that build.
+          if grep -q "CN=Android Debug" signer.txt; then
+            echo "INSTALL=Uninstall the old version first, then tap the .apk file and pair again." >> "$GITHUB_ENV"
+          else
+            echo "INSTALL=Tap the .apk file. It installs over the old version." >> "$GITHUB_ENV"
+          fi
       - name: Publish
         run: |
           gh release create "v$VERSION" \
             "localflies-$VERSION.apk" "localflies-$VERSION-windows.zip" \
             --target "$(jq -r .headSha run.json)" \
             --title "localflies $VERSION" \
-            --notes "Phone: tap the .apk file. PC: download the -windows.zip file, extract it, and run localflies.exe."
+            --notes "Phone: $INSTALL PC: download the -windows.zip file, extract it, and run localflies.exe."
