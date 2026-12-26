@@ -59,7 +59,9 @@ address. Answers to that question are not trusted.
 4. Removing a PC on the phone ends its access at once, including running copies.
 5. Only paths inside the shared storage are served, after links are resolved.
 6. Copies never overwrite a file without asking. Interrupted copies continue, and
-   an incomplete file never has the final name.
+   an incomplete file never has the final name. The PC moves file contents in an
+   isolate of its own, with a connection that checks the same certificate. It
+   copies two files at a time from the phone, but asks one question at a time.
 7. Deleting on the phone moves items to `.localfiles-trash` in the same storage,
    with a note of where they came from. The PC asks first, and a file that changed
    since the PC showed it is kept. Restoring never replaces anything. Only items

@@ -514,6 +514,9 @@ void main() {
 
     test('refuses a file that changes while it is copied', () async {
       final file = File(p.join(pc.path, 'big.bin'));
+      // Large enough that it is still on its way when the first news arrives.
+      const size = 30000000;
+      await file.writeAsBytes(Uint8List(size));
       var changed = false;
       final result = await uploader(
         client,
@@ -525,7 +528,7 @@ void main() {
       ).copy([file.path], 'S');
       // The change comes before the file's turn, so the whole new file arrives.
       expect(result.failed, isEmpty);
-      expect(onPhone('big.bin').lengthSync(), big.length + 3);
+      expect(onPhone('big.bin').lengthSync(), size + 3);
 
       await onPhone('big.bin').delete();
       changed = false;
@@ -574,6 +577,7 @@ void main() {
     });
 
     test('cancelling leaves nothing behind', () async {
+      await File(p.join(pc.path, 'big.bin')).writeAsBytes(Uint8List(30000000));
       late Uploader running;
       running = uploader(
         client,

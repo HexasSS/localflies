@@ -279,8 +279,9 @@ void main() {
   test('a later round continues a file where the connection broke', () async {
     final big = 'x' * 3000000;
     await photo('DCIM/Camera/a.mp4', big);
-    final proxy = await FlakyProxy.start(server.port, 1, 1500000);
-    proxy.deadAfter = 1;
+    // One connection lists the photos, the second one copies them.
+    final proxy = await FlakyProxy.start(server.port, 2, 1500000);
+    proxy.deadAfter = 2;
     final flaky = PcClient(phone.at('127.0.0.1', proxy.port));
     await expectLater(
       backup(using: flaky).run(full: true),

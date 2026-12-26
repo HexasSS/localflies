@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/client_isolate.dart';
 import 'package:localfiles/core/connection_retry.dart';
 import 'package:localfiles/core/copier.dart';
 import 'package:localfiles/core/discovery.dart';
@@ -423,6 +424,164 @@ void main() {
       expect(pc.listSync(), hasLength(2));
     });
 
+    test('many files with one name all arrive, across drops', () async {
+      for (var i = 0; i < 12; i++) {
+        final file = File(p.join(shared.path, 'many', '$i', 'x.bin'));
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(Uint8List(200000 + i)..[0] = i);
+      }
+      final phone = await pair(server);
+      final proxy = await FlakyProxy.start(server.port, 8, 300000);
+      final client = PcClient(phone.at('127.0.0.1', proxy.port));
+      final items = [
+        for (var i = 0; i < 12; i++)
+          RemoteEntry(
+            path: 'Internal storage/many/$i/x.bin',
+            isFolder: false,
+            size: 200000 + i,
+          ),
+      ];
+      final copying = copier(client);
+      final result = await copying.copy(items, pc.path);
+      expect((result.filesDone, result.failed.length), (12, 0));
+      expect(result.bytesDone, result.bytesTotal);
+      final arrived = <int>{};
+      for (final file in pc.listSync().cast<File>()) {
+        final bytes = await file.readAsBytes();
+        expect(bytes, hasLength(200000 + bytes[0]));
+        arrived.add(bytes[0]);
+      }
+      expect(arrived, hasLength(12));
+      expect(pc.listSync(), hasLength(12));
+      client.close();
+      await proxy.stop();
+    });
+
+    test('asks one question at a time', () async {
+      for (final name in ['1.txt', '2.txt', '3.txt', '4.txt']) {
+        await File(p.join(shared.path, 'DCIM', name)).writeAsString('new');
+        await File(p.join(pc.path, name)).writeAsString('old');
+      }
+      final client = PcClient(await pair(server));
+      final items = (await client.list('Internal storage/DCIM'))
+          .where((entry) => !entry.isFolder)
+          .toList();
+      var open = 0;
+      final asked = <String>[];
+      final result = await Copier(
+        phoneId: client.phone.fingerprint,
+        client: () => client,
+        onClash: (path) async {
+          expect(++open, 1);
+          asked.add(p.basename(path));
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          open--;
+          return path.endsWith('1.txt') ? Clash.replace : Clash.skip;
+        },
+      ).copy(items, pc.path);
+      expect(asked, [for (final item in items) item.name]);
+      expect(result.skipped, 3);
+      expect(await File(p.join(pc.path, '1.txt')).readAsString(), 'new');
+      expect(await File(p.join(pc.path, '2.txt')).readAsString(), 'old');
+      client.close();
+    });
+
+    test('cancelling stops in the middle and leaves nothing', () async {
+      final client = PcClient(await pair(server));
+      await bigFile.writeAsBytes(Uint8List(60000000));
+      final entry = await bigEntry(client);
+      late Copier running;
+      running = Copier(
+        phoneId: client.phone.fingerprint,
+        client: () => client,
+        onClash: (_) async => Clash.skip,
+        onProgress: (progress) {
+          if (progress.bytesDone > 0) running.cancel();
+        },
+      );
+      await expectLater(
+        running.copy([entry], pc.path),
+        throwsA(isA<CopyCancelled>()),
+      );
+      expect(running.progress.bytesDone, lessThan(entry.size));
+      expect(pc.listSync(), isEmpty);
+      client.close();
+    });
+
+    test('cancelling as the last piece arrives is still a cancel', () async {
+      final client = PcClient(await pair(server));
+      final files = await client.list('Internal storage/DCIM/Camera');
+      late Copier running;
+      running = Copier(
+        phoneId: client.phone.fingerprint,
+        client: () => client,
+        onClash: (_) async => Clash.skip,
+        onProgress: (progress) {
+          if (progress.bytesDone == files.single.size) running.cancel();
+        },
+      );
+      await expectLater(
+        running.copy(files, pc.path),
+        throwsA(isA<CopyCancelled>()),
+      );
+      expect(running.progress.failed, isEmpty);
+      expect(pc.listSync(), isEmpty);
+      client.close();
+    });
+
+    test('a closed connection starts no isolate, and ends its own', () async {
+      final phone = await pair(server);
+      final unused = ClientIsolate(phone)..close();
+      await expectLater(
+        unused.run((client, _) => client.list('')),
+        throwsA(isA<SocketException>()),
+      );
+      expect(unused.isRunning, isFalse);
+
+      final used = ClientIsolate(phone);
+      await used.run((client, _) => client.list(''));
+      expect(used.isRunning, isTrue);
+      used.close();
+      while (used.isRunning) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+
+    test('goes on with a new connection when the old one is closed', () async {
+      final phone = await pair(server);
+      await bigFile.writeAsBytes(Uint8List(60000000));
+      final first = PcClient(phone);
+      final second = PcClient(phone);
+      final entry = await bigEntry(first);
+      var current = first;
+      final result = await Copier(
+        phoneId: phone.fingerprint,
+        client: () => current,
+        onClash: (_) async => Clash.skip,
+        onProgress: (progress) {
+          if (progress.bytesDone == 0 || current == second) return;
+          current = second;
+          first.close();
+        },
+        retryDelay: Duration.zero,
+      ).copy([entry], pc.path);
+      expect(result.failed, isEmpty);
+      expect(current, second);
+      expect(await File(p.join(pc.path, 'big.bin')).length(), entry.size);
+      expect(pc.listSync(), hasLength(1));
+      second.close();
+    });
+
+    test('says when this computer cannot save the file', () async {
+      final client = PcClient(await pair(server));
+      final entry = await bigEntry(client);
+      final gone = p.join(pc.path, 'gone');
+      final result = await copier(client).copy([entry], gone);
+      expect(result.failed, hasLength(1));
+      expect(result.diskProblem?.osError, isNotNull);
+      client.close();
+    });
+
     test('two files with one name never replace each other', () async {
       await Directory(p.join(shared.path, 'Pictures')).create();
       await File(p.join(shared.path, 'Pictures', 'A.jpg')).writeAsString('two');
@@ -485,6 +644,16 @@ void main() {
         throwsA(isA<FriendlyException>()),
       );
       expect(received.length, 0);
+
+      // A receiver that fails ends it, with its own error.
+      await expectLater(
+        readFile(
+          await bigEntry(direct),
+          connection(),
+          (_) => throw StateError('no room'),
+        ),
+        throwsStateError,
+      );
 
       // More refusals than connections must not use them all up.
       for (var i = 0; i < 10; i++) {

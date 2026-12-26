@@ -123,11 +123,16 @@ class Uploader implements RunningCopy {
           // Only what reached the phone counts, not what was sent.
           if (offset > arrived) _connection.bytesMoved += offset - arrived;
           arrived = offset;
-          return client.upload(
+          return client.transfer.upload(
+            file,
             target,
-            offset,
-            clash,
-            _content(file, target, offset, start),
+            offset: offset,
+            clash: clash,
+            stop: _connection.whenCancelled,
+            onMoved: (_, position) {
+              progress.bytesDone = start + position;
+              _report();
+            },
           );
         });
         _written.add(created.toLowerCase());
@@ -151,37 +156,6 @@ class Uploader implements RunningCopy {
         rethrow;
       }
     }
-  }
-
-  /// The rest of a file. Fails before the last piece if the file is no longer
-  /// the one that was announced, so the phone never completes a mixed file.
-  Stream<List<int>> _content(
-    File file,
-    UploadTarget target,
-    int offset,
-    int start,
-  ) async* {
-    const changed = FriendlyException(
-      'The file changed while it was being copied. Copy it again.',
-    );
-    Future<void> check() async {
-      final now = await file.stat();
-      if (now.size != target.size || now.modified != target.modified) {
-        throw changed;
-      }
-    }
-
-    await check();
-    var sent = offset;
-    await for (final chunk in file.openRead(offset, target.size)) {
-      _connection.checkCancelled();
-      sent += chunk.length;
-      if (sent >= target.size) await check();
-      yield chunk;
-      progress.bytesDone = start + sent;
-      _report();
-    }
-    if (sent != target.size) throw changed;
   }
 
   /// Nobody will continue this file, so it must not take up space on the phone.
