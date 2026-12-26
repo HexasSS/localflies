@@ -16,6 +16,15 @@ subprojects {
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
 subprojects {
+    // super_native_extensions asks for an older Android SDK than its own
+    // dependencies accept. Must come before evaluationDependsOn.
+    afterEvaluate {
+        extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.apply {
+            if ((compileSdk ?: 0) < 36) compileSdk = 36
+        }
+    }
+}
+subprojects {
     project.evaluationDependsOn(":app")
 }
 
