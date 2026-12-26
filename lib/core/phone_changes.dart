@@ -107,11 +107,15 @@ class PhoneChanges {
 
   /// Moves items to the trash. [versions] may hold the [RemoteEntry.version]
   /// the person saw for some paths. A file that changed since then is kept.
+  /// [check] can refuse an item by throwing. It runs right before the item
+  /// moves, when no other change can come in between.
   Future<List<ChangeResult>> trash(
     List<String> paths, {
     Map<String, String> versions = const {},
+    Future<void> Function(String path)? check,
     StillAllowed isAllowed = _always,
   }) => _each(paths, isAllowed, (path) async {
+    await check?.call(path);
     final source = await _source(path);
     if (versions[path] case final expected?) {
       final stat = await FileStat.stat(source);

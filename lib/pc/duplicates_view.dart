@@ -17,9 +17,10 @@ import 'thumbnail.dart';
 /// Files with the same content. It has a selection of its own, because these
 /// files are deleted in their own way: one of each always stays.
 class DuplicatesView extends StatefulWidget {
-  const DuplicatesView({super.key, required this.state});
+  const DuplicatesView({super.key, required this.state, required this.scan});
 
   final PcState state;
+  final PhoneScan scan;
 
   @override
   State<DuplicatesView> createState() => _DuplicatesViewState();
@@ -49,7 +50,14 @@ class _DuplicatesViewState extends State<DuplicatesView> {
   }
 
   Future<void> _refresh() => _ask((client) => client.duplicates());
-  Future<void> _search() => _ask((client) => client.findDuplicates());
+
+  /// The phone scans first, and goes on when this page is closed.
+  Future<void> _search() async {
+    await _ask((client) => client.findDuplicates());
+    // The other pages show the new scan too.
+    if (mounted) await widget.scan.refresh();
+  }
+
   Future<void> _cancel() => _ask((client) => client.cancelDuplicates());
 
   Future<void> _ask(Future<DuplicateStatus> Function(PcClient) request) async {
@@ -111,7 +119,8 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           'from the trash.',
       action: 'Move to trash',
     );
-    if (!confirmed || !mounted) return;
+    // A copy may have started from a drag meanwhile.
+    if (!confirmed || !mounted || widget.state.copier != null) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
       final results = await withProgress(
@@ -139,7 +148,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
     if (status.state == ScanState.running) return _searching(status);
     if (status.finished == null) return _firstSearch(status);
     return ListenableBuilder(
-      listenable: _selection,
+      listenable: Listenable.merge([_selection, widget.state]),
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -175,8 +184,10 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           ),
           const SizedBox(height: 16),
           Text(
-            'Comparing files: ${formatSize(status.bytesDone)} of '
-            '${formatSize(status.bytesTotal)}',
+            status.bytesTotal == 0
+                ? 'Looking for new files first'
+                : 'Comparing files: ${formatSize(status.bytesDone)} of '
+                      '${formatSize(status.bytesTotal)}',
           ),
           const SizedBox(height: 16),
           TextButton(onPressed: _cancel, child: const Text('Cancel')),
@@ -234,7 +245,9 @@ class _DuplicatesViewState extends State<DuplicatesView> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             FilledButton.icon(
-              onPressed: selected.isEmpty ? null : _trash,
+              onPressed: selected.isEmpty || widget.state.copier != null
+                  ? null
+                  : _trash,
               icon: const Icon(Icons.delete_outline),
               label: Text(
                 selected.isEmpty

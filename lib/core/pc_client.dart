@@ -8,6 +8,7 @@ import 'package:collection/collection.dart';
 import 'cleaning.dart';
 import 'file_search.dart';
 import 'identity.dart';
+import 'connection_retry.dart';
 import 'duplicates.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -388,14 +389,43 @@ class PcClient {
   Future<List<ChangeResult>> trashDuplicates(List<String> paths) =>
       _change('/v1/duplicates/trash', paths);
 
-  /// The SHA-256 of a file on the phone, and the version it belongs to.
-  Future<({String sha256, String version})> hash(String path) async {
-    final json = await _client.json(
+  /// Fails with status 404 when the phone app is too old for [hash].
+  Future<void> checkCanHash() =>
+      _client.json('GET', '/v1/hash', headers: _auth);
+
+  /// The SHA-256 of a file on the phone, and the version it belongs to. Throws
+  /// [CopyCancelled] when [stop] completes first, and the phone stops too.
+  Future<({String sha256, String version})> hash(
+    String path, {
+    Future<void>? stop,
+  }) async {
+    final response = await _client.send(
       'GET',
       '/v1/hash',
       query: {'path': path},
       headers: _auth,
     );
+    final text = StringBuffer();
+    final done = Completer<void>();
+    final reading = utf8.decoder
+        .bind(response.timeout(bodyTimeout))
+        .listen(
+          text.write,
+          onError: done.completeError,
+          onDone: done.complete,
+          cancelOnError: true,
+        );
+    try {
+      await Future.any([
+        done.future,
+        ?stop?.then<void>((_) => throw CopyCancelled()),
+      ]);
+    } finally {
+      // Ends the connection if the answer is not complete.
+      unawaited(reading.cancel());
+    }
+    if (!'$text'.endsWith('}')) throw const SocketException('Cut short');
+    final json = jsonDecode('$text') as Map<String, dynamic>;
     if (json['error'] case final String error) throw FriendlyException(error);
     return (
       sha256: json['sha256'] as String,
