@@ -6,7 +6,7 @@ organize them there, with no cable or cloud.
 | Area | In the first version | Later |
 | --- | --- | --- |
 | View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied | Search by name, type, size and date |
-| Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
+| Copy | Phone to PC and PC to phone, several files at once, and automatic photo backup | |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
 | Storage | Which folders, files and file types fill the phone, as a list and a map, and files worth cleaning up | Duplicate finder |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
@@ -26,7 +26,7 @@ one opens, and after the last one the viewer closes.
    APK and a Windows installer.
 
 After these, as separate work: copy to the PC and then remove from the phone once
-the copy is proven identical, automatic photo backup, and search by name, type, size and date. Drag and drop between the
+the copy is proven identical, and search by name, type, size and date. Drag and drop between the
 phone and Windows folders is part of step 2.
 
 ## Roles
@@ -104,6 +104,28 @@ address. Answers to that question are not trusted.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
+
+## Photo backup
+
+1. The person chooses a folder on the PC, and either all photos and videos or
+   only new ones from that moment on. It can be turned off at any time.
+2. The PC does the work: it looks for new photos every two minutes. That needs
+   the PC app open, sharing on, and the same network. The Backup page says so,
+   and says what it is waiting for. Usually it looks at the newest photos only,
+   and at all of them when it starts, every six hours, and after a problem.
+3. It only copies. It never changes the phone, and never replaces or deletes a
+   finished file on the PC. A taken name gets a number.
+4. Each phone folder gets a folder with its name. The PC remembers the path, size
+   and date of what it copied. So a photo is not copied twice, not even after it
+   was moved on the phone or its copy was removed from the PC. If this memory is
+   lost, files with the same name, size and date count as copied.
+5. An edited photo is copied again, beside the first version.
+6. A backup that was interrupted continues, also in the middle of a file. It lets
+   copies that the person starts go first, between two files.
+7. If the backup folder is missing or its disk is full, the backup stops and says
+   so. It does not create the folder again, because its drive may be unplugged.
+8. After another phone is paired, or the same one again, the backup waits until
+   the person continues it.
 
 ## Playing videos
 

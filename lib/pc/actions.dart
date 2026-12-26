@@ -71,14 +71,15 @@ Future<void> copyToComputer(
       action: showFolder
           ? SnackBarAction(
               label: 'Open folder',
-              onPressed: () => _openFolder(folder),
+              onPressed: () => openFolder(folder),
             )
           : null,
     ),
   );
 }
 
-Future<void> _openFolder(String folder) async {
+/// Shows a folder of this computer in Explorer.
+Future<void> openFolder(String folder) async {
   final command = Platform.isWindows ? 'explorer.exe' : 'xdg-open';
   await Process.start(command, [folder], mode: ProcessStartMode.detached);
 }

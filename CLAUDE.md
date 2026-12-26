@@ -29,6 +29,7 @@ The behaviour is defined in docs/spec.md. Update it when behaviour changes.
 - From the PC, send changes with `PcState.change` and reads with `PcState.ask`.
 - Copies go to a `.part` file that is renamed only when complete.
 - Changes to pairing, access or copying need a test in `test/`. File operations
-  are in `test/changes_test.dart`, everything else in `test/core_test.dart`.
+  are in `test/changes_test.dart`, the photo backup in
+  `test/photo_backup_test.dart`, everything else in `test/core_test.dart`.
 - UI imports `package:material_ui/material_ui.dart`, not
   `package:flutter/material.dart`.

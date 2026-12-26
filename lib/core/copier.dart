@@ -30,6 +30,9 @@ class CopyProgress {
   int bytesTotal = 0;
   String current = '';
   final List<String> failed = [];
+
+  /// The last problem with this computer's disk or folder.
+  FileSystemException? diskProblem;
   int skipped = 0;
 
   /// Keeps going after a problem with one item, but not after one that would
@@ -43,6 +46,7 @@ class CopyProgress {
       if (error.status == 401) rethrow;
       failed.add('$name: ${error.message}');
     } on FileSystemException catch (error) {
+      diskProblem = error;
       failed.add('$name: ${error.osError?.message ?? error.message}');
     }
   }
@@ -61,6 +65,7 @@ class Copier implements RunningCopy {
     required this.phoneId,
     required PcClient? Function() client,
     required this.onClash,
+    this.refuseChanged = false,
     Future<void> Function()? reconnect,
     this.onProgress,
     Duration retryDelay = const Duration(seconds: 1),
@@ -76,6 +81,10 @@ class Copier implements RunningCopy {
   /// Asked before anything on the PC would be overwritten.
   final Future<Clash> Function(String existingPath) onClash;
   final void Function(CopyProgress)? onProgress;
+
+  /// Fails for a file that changed since it was listed, instead of copying the
+  /// new version.
+  final bool refuseChanged;
   @override
   final progress = CopyProgress();
 
@@ -210,6 +219,10 @@ class Copier implements RunningCopy {
     }
     if (written != total) throw const SocketException('Copy was cut short');
     if (etag != expected) {
+      if (refuseChanged) {
+        await part.delete();
+        throw const FriendlyException('It changed while it was copied.');
+      }
       // The file changed after it was listed. What arrived is complete, but
       // it must not be reused under the old version's name.
       final fresh = _partFile(target, entry.path, etag ?? randomToken(8));

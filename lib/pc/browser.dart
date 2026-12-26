@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/copier.dart';
 import '../core/models.dart';
 import 'actions.dart';
+import 'backup_view.dart';
 import 'clean_view.dart';
 import 'files_view.dart';
 import 'pc_state.dart';
@@ -22,7 +23,7 @@ class BrowserPage extends StatefulWidget {
 }
 
 class _BrowserPageState extends State<BrowserPage> {
-  static const _trashTab = 4;
+  static const _trashTab = 5;
 
   final _selection = Selection();
   late final _scan = PhoneScan(state);
@@ -101,6 +102,11 @@ class _BrowserPageState extends State<BrowserPage> {
               label: Text('Clean'),
             ),
             NavigationRailDestination(
+              icon: Icon(Icons.backup_outlined),
+              selectedIcon: Icon(Icons.backup),
+              label: Text('Backup'),
+            ),
+            NavigationRailDestination(
               icon: Icon(Icons.delete_outline),
               selectedIcon: Icon(Icons.delete),
               label: Text('Trash'),
@@ -126,6 +132,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 scan: _scan,
                 onOpenTrash: () => _open(_trashTab),
               ),
+              BackupView(backup: state.backup),
               // Built when opened, so that it is never out of date.
               if (_tab == _trashTab)
                 TrashView(state: state)
