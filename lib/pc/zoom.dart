@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:math';
+
+import 'package:flutter/gestures.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -12,8 +15,10 @@ class ZoomController extends TransformationController {
   double get scale => value.getMaxScaleOnAxis();
 
   /// Zooms to [scale], keeping what is under [at] where it is. [at] is the
-  /// middle of the area if not given.
+  /// middle of the area if not given. Does nothing before there is an area, as
+  /// while a video still loads.
   void zoomTo(double scale, [Offset? at]) {
+    if (_size.isEmpty) return;
     final next = scale.clamp(1.0, max);
     final point = at ?? _size.center(Offset.zero);
     final scene = toScene(point);
@@ -37,53 +42,122 @@ class ZoomController extends TransformationController {
   }
 
   void reset() => value = Matrix4.identity();
+
+  /// Takes in the size of the area. A zoomed file may have to move then, so
+  /// that no empty strip shows beside it.
+  void _resize(Size size) {
+    if (size == _size) return;
+    _size = size;
+    // Not during the layout that tells the size.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scale > 1) zoomTo(scale);
+    });
+  }
 }
 
 /// Lets the mouse wheel or a pinch zoom [child] and a drag move it, with
 /// buttons in the corner.
-class ZoomArea extends StatelessWidget {
+class ZoomArea extends StatefulWidget {
   const ZoomArea({
     super.key,
     required this.zoom,
     required this.child,
+    this.onClick,
     this.doubleClick = false,
   });
 
   final ZoomController zoom;
   final Widget child;
 
-  /// Whether a double click zooms in and out again. Off where a single click
-  /// does something, which would then have to wait for the second one.
+  /// Called for a click on [child].
+  final VoidCallback? onClick;
+
+  /// Whether a double click zooms in and out again.
   final bool doubleClick;
+
+  @override
+  State<ZoomArea> createState() => _ZoomAreaState();
+}
+
+class _ZoomAreaState extends State<ZoomArea> {
+  /// How far the pointer may move and still have clicked. A mouse often moves a
+  /// little, and the gesture detectors would take that for a drag.
+  static const _drift = kTouchSlop;
+
+  /// Where the button went down, while it may still be a click.
+  Offset? _down;
+
+  /// Runs while a second click would make a double click.
+  Timer? _second;
+  Offset _first = Offset.zero;
+
+  @override
+  void dispose() {
+    _second?.cancel();
+    super.dispose();
+  }
+
+  void _pressed(PointerDownEvent event) {
+    // A second finger makes it a pinch.
+    _down = _down == null && event.buttons == kPrimaryButton
+        ? event.localPosition
+        : null;
+  }
+
+  void _moved(PointerMoveEvent event) {
+    if (_down case final down?
+        when (event.localPosition - down).distance > _drift) {
+      _down = null;
+    }
+  }
+
+  void _released(PointerUpEvent event) {
+    if (_down == null) return;
+    _down = null;
+    widget.onClick?.call();
+    if (!widget.doubleClick) return;
+    final at = event.localPosition;
+    if ((_second?.isActive ?? false) &&
+        (at - _first).distance <= kDoubleTapSlop) {
+      _second!.cancel();
+      final zoom = widget.zoom;
+      zoom.scale > 1 ? zoom.reset() : zoom.zoomTo(2.5, at);
+    } else {
+      _second?.cancel();
+      _second = Timer(kDoubleTapTimeout, () {});
+      _first = at;
+    }
+  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      zoom._size = constraints.biggest;
-      Widget view = InteractiveViewer(
-        transformationController: zoom,
-        maxScale: ZoomController.max,
-        minScale: 1,
-        child: SizedBox.expand(child: child),
-      );
-      if (doubleClick) {
-        var at = Offset.zero;
-        view = GestureDetector(
-          onDoubleTapDown: (details) => at = details.localPosition,
-          onDoubleTap: () =>
-              zoom.scale > 1 ? zoom.reset() : zoom.zoomTo(2.5, at),
-          child: view,
-        );
-      }
+      widget.zoom._resize(constraints.biggest);
       return Stack(
         fit: StackFit.expand,
         children: [
-          ClipRect(child: view),
+          Listener(
+            onPointerDown: _pressed,
+            onPointerMove: _moved,
+            onPointerUp: _released,
+            onPointerCancel: (_) => _down = null,
+            child: ClipRect(
+              child: InteractiveViewer(
+                transformationController: widget.zoom,
+                maxScale: ZoomController.max,
+                minScale: 1,
+                // Next to no gliding on after a drag or a pinch, which would
+                // undo a press of the buttons.
+                interactionEndFrictionCoefficient: 1e-12,
+                child: SizedBox.expand(child: widget.child),
+              ),
+            ),
+          ),
           Positioned(
             right: 8,
             bottom: 8,
             // Without focus, so that Space stays with the video.
-            child: ExcludeFocus(child: _ZoomButtons(zoom)),
+            child: ExcludeFocus(child: _ZoomButtons(widget.zoom)),
           ),
         ],
       );

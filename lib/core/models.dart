@@ -110,6 +110,9 @@ class FileDetails {
     },
     taken: switch (json['taken']) {
       final int time => DateTime.fromMillisecondsSinceEpoch(time),
+      // The camera's own clock, with no time zone. Read as UTC, so that no
+      // zone of this computer shifts what it says.
+      final String clock => DateTime.tryParse('${clock}Z'),
       _ => null,
     },
     camera: json['camera'] as String?,
@@ -125,6 +128,8 @@ class FileDetails {
   final int? width;
   final int? height;
   final Duration? duration;
+
+  /// For a photo the camera's clock, to be shown as it is.
   final DateTime? taken;
   final String? camera;
 

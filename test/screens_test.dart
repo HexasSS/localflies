@@ -434,6 +434,34 @@ void main() {
     expect(find.text('100%'), findsOneWidget);
   });
 
+  testWidgets('a slightly moving double click still zooms', (tester) async {
+    await openViewer(tester, ['a.jpg']);
+    Future<void> click() async {
+      final mouse = await tester.startGesture(
+        tester.getCenter(find.byType(InteractiveViewer)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(4, 3));
+      await mouse.up();
+      await tester.pump(kDoubleTapMinTime);
+    }
+
+    await click();
+    await click();
+    await tester.pumpAndSettle();
+    expect(find.text('250%'), findsOneWidget);
+
+    // A smaller area leaves no empty strip.
+    await tap(tester, 'Show details');
+    final zoom = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    final size = tester.getSize(find.byType(InteractiveViewer));
+    final shift = zoom.value.getTranslation();
+    expect(shift.x, inInclusiveRange(size.width * -1.5, 0));
+    expect(shift.y, inInclusiveRange(size.height * -1.5, 0));
+  });
+
   testWidgets('details show beside the file and follow it', (tester) async {
     await openViewer(tester, ['a.jpg', 'b.jpg']);
     await tap(tester, 'Show details');

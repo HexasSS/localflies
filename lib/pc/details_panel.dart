@@ -52,7 +52,8 @@ class _DetailsPanelState extends State<DetailsPanel> {
       if (details.exposure case final exposure? when exposure > 0)
         (
           'Exposure',
-          exposure < 1
+          // Cameras name only short times as a fraction.
+          exposure <= 0.25
               ? '1/${(1 / exposure).round()} s'
               : '${_number(exposure)} s',
         ),

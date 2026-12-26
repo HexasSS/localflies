@@ -376,9 +376,15 @@ object PhoneBridge {
             found["width"] = if (turned) bounds.outHeight else bounds.outWidth
             found["height"] = if (turned) bounds.outWidth else bounds.outHeight
         }
+        // The camera's clock has no time zone, so it is passed on as text. UTC
+        // on both sides only rewrites it, and strictness drops 0000:00:00.
         found["taken"] = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.let {
-            SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
-                .parse(it, ParsePosition(0))?.time
+            fun format(pattern: String) = SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+            format("yyyy:MM:dd HH:mm:ss").parse(it, ParsePosition(0))
+                ?.let { time -> format("yyyy-MM-dd'T'HH:mm:ss").format(time) }
         }
         found["camera"] = camera(
             exif.getAttribute(ExifInterface.TAG_MAKE),

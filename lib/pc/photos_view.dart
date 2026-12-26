@@ -611,6 +611,12 @@ class _ViewerState extends State<_Viewer> {
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             Navigator.pop(context),
+        // Here, so that it still works after a click in the details.
+        const SingleActivator(LogicalKeyboardKey.space): () {
+          if (GlobalObjectKey(_zoom).currentState case final VideoViewState v) {
+            v.playOrPause();
+          }
+        },
         const CharacterActivator('+'): () => _zoom.zoomIn(),
         const CharacterActivator('='): () => _zoom.zoomIn(),
         const CharacterActivator('-'): () => _zoom.zoomOut(),
@@ -669,12 +675,15 @@ class _ViewerState extends State<_Viewer> {
               Expanded(
                 child: entry.isMovie
                     ? VideoView(
-                        key: ValueKey(entry.path),
+                        // New for every file, as the zoom is.
+                        key: GlobalObjectKey(_zoom),
                         state: widget.state,
                         entry: entry,
                         zoom: _zoom,
                       )
                     : ZoomArea(
+                        // A pinch must not carry on to the next photo.
+                        key: ValueKey(entry.path),
                         zoom: _zoom,
                         doubleClick: true,
                         child: _Picture(

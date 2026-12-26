@@ -3,7 +3,6 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -45,10 +44,10 @@ class VideoView extends StatefulWidget {
   final ZoomController zoom;
 
   @override
-  State<VideoView> createState() => _VideoViewState();
+  State<VideoView> createState() => VideoViewState();
 }
 
-class _VideoViewState extends State<VideoView> {
+class VideoViewState extends State<VideoView> {
   VideoRelay? _relay;
   Player? _player;
   VideoController? _controller;
@@ -56,23 +55,18 @@ class _VideoViewState extends State<VideoView> {
   Timer? _failure;
   String? _error;
 
-  /// Takes the keys, so that Space plays and pauses as soon as a video opens.
-  final _focus = FocusNode();
+  /// For the viewer, which has the keys.
+  void playOrPause() => _player?.playOrPause();
 
   @override
   void initState() {
     super.initState();
-    // Asked for, because autofocus loses to the viewer around this.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
-    });
     _start();
   }
 
   @override
   void dispose() {
     _stop();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -133,15 +127,7 @@ class _VideoViewState extends State<VideoView> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(LogicalKeyboardKey.space): () =>
-          _player?.playOrPause(),
-    },
-    child: Focus(focusNode: _focus, child: _content()),
-  );
-
-  Widget _content() {
+  Widget build(BuildContext context) {
     if (_error case final error?) {
       return Center(
         child: Column(
@@ -164,10 +150,8 @@ class _VideoViewState extends State<VideoView> {
         Expanded(
           child: ZoomArea(
             zoom: widget.zoom,
-            child: GestureDetector(
-              onTap: player.playOrPause,
-              child: Video(controller: controller, controls: NoVideoControls),
-            ),
+            onClick: player.playOrPause,
+            child: Video(controller: controller, controls: NoVideoControls),
           ),
         ),
         // The arrow keys stay with the viewer, to change the video.
