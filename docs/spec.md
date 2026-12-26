@@ -5,7 +5,7 @@ organize them there, with no cable or cloud.
 
 | Area | In the first version | Later |
 | --- | --- | --- |
-| View | Folders, a photo and video grid by date with a filter for photos or videos, thumbnails, image preview | Video streaming, search |
+| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview | Video streaming, search |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
 | Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
@@ -38,7 +38,16 @@ address. Answers to that question are not trusted.
 5. Only paths inside the shared storage are served, after links are resolved.
 6. Copies never overwrite a file without asking. Interrupted copies continue, and
    an incomplete file never has the final name.
-7. Sharing runs only while switched on, with a visible notification.
+7. Deleting on the phone moves items to `.localfiles-trash` in the same storage,
+   with a note of where they came from. Restoring never replaces anything. Only
+   items in the trash can be deleted for good, and the PC asks first.
+8. A move, rename or copy that meets a taken name changes nothing until the person
+   chooses. "Replace" sends the old item to the trash.
+9. The phone refuses to change its storage roots, the `Android` folder and the
+   folders directly in it.
+10. Changes are sent once and never repeated after a lost connection, except file
+    copies, which continue where they stopped.
+11. Sharing runs only while switched on, with a visible notification.
 
 ## Storage map
 
@@ -49,7 +58,8 @@ address. Answers to that question are not trusted.
 3. Sizes are from the last scan, and the PC shows when that was. The phone keeps
    them until sharing stops.
 4. What the scan cannot see is shown as "Apps and system". That is the used space
-   minus the files that were counted. Folders that Android keeps closed are
+   minus the files that were counted. The app's own trash is shown apart, because
+   it takes space until it is emptied. Folders that Android keeps closed are
    marked, never shown as empty.
 
 ## Android limits

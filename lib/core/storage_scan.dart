@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'shared_tree.dart';
 
 /// What a file is, going by its extension.
 enum FileKind {
@@ -101,6 +103,7 @@ class StorageStatus {
     this.finished,
     this.volumes = const {},
     this.scanned = const {},
+    this.trash = const {},
     this.kinds = const {},
   });
 
@@ -120,6 +123,7 @@ class StorageStatus {
         ),
     },
     scanned: (json['scanned'] as Map).cast<String, int>(),
+    trash: (json['trash'] as Map).cast<String, int>(),
     kinds: {
       for (final MapEntry(:key, :value) in (json['kinds'] as Map).entries)
         FileKind.values.byName(key as String): FolderTotal(
@@ -139,6 +143,10 @@ class StorageStatus {
 
   /// Bytes the last complete scan counted, by shared root name.
   final Map<String, int> scanned;
+
+  /// Bytes in the app's own trash and unfinished copies, by shared root name.
+  /// Not part of [scanned].
+  final Map<String, int> trash;
   final Map<FileKind, FolderTotal> kinds;
 
   Map<String, dynamic> toJson() => {
@@ -151,6 +159,7 @@ class StorageStatus {
         key: {'total': value.total, 'free': value.free},
     },
     'scanned': scanned,
+    'trash': trash,
     'kinds': {
       for (final MapEntry(:key, :value) in kinds.entries)
         key.name: {'bytes': value.bytes, 'files': value.files},
@@ -160,11 +169,14 @@ class StorageStatus {
 
 /// The outcome of one walk through the shared folders.
 class ScanResult {
-  ScanResult(this.folders, this.kinds, this._largest);
+  ScanResult(this.folders, this.kinds, this.trash, this._largest);
 
   /// By shared path.
   final Map<String, FolderTotal> folders;
   final Map<FileKind, FolderTotal> kinds;
+
+  /// Bytes in the app's own hidden files, by shared root name.
+  final Map<String, int> trash;
   final Map<FileKind, List<RemoteEntry>> _largest;
 
   /// The largest files, largest first, of one kind or of all.
@@ -272,6 +284,7 @@ ScanResult scanFolders(
 }) {
   final folders = <String, FolderTotal>{};
   final kinds = <FileKind, FolderTotal>{};
+  final trash = <String, int>{};
   final largest = <FileKind, List<RemoteEntry>>{};
   final sinceReport = Stopwatch()..start();
   var files = 0;
@@ -298,6 +311,27 @@ ScanResult scanFolders(
     }
   }
 
+  // The trash has its own place in the PC app, so its files are not offered
+  // among the largest ones. It does take space until it is emptied.
+  void addOwn(FileSystemEntity item, String path) {
+    var size = 0;
+    try {
+      if (item is File) size = item.statSync().size;
+      if (item is Directory) {
+        for (final inside in item.listSync(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (inside is File) size += max(0, inside.statSync().size);
+        }
+      }
+    } on FileSystemException {
+      // It was emptied or finished while the scan ran.
+    }
+    final root = path.split('/').first;
+    trash[root] = (trash[root] ?? 0) + max(0, size);
+  }
+
   FolderTotal walk(Directory folder, String path) {
     final total = folders[path] = FolderTotal();
     final List<FileSystemEntity> items;
@@ -308,8 +342,11 @@ ScanResult scanFolders(
       return total;
     }
     for (final item in items) {
-      final itemPath = '$path/${p.basename(item.path)}';
-      if (item is Directory) {
+      final name = p.basename(item.path);
+      final itemPath = '$path/$name';
+      if (name.startsWith(ownPrefix)) {
+        addOwn(item, path);
+      } else if (item is Directory) {
         final inside = walk(item, itemPath);
         total
           ..bytes += inside.bytes
@@ -335,7 +372,7 @@ ScanResult scanFolders(
     }
   }
   largest.values.forEach(_keepLargest);
-  return ScanResult(folders, kinds, largest);
+  return ScanResult(folders, kinds, trash, largest);
 }
 
 void _keepLargest(List<RemoteEntry> files) {

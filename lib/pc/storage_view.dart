@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/pc_client.dart';
 import '../core/storage_scan.dart';
 import 'browser.dart';
+import 'files_view.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
 import 'treemap.dart';
@@ -237,6 +238,7 @@ class _StorageViewState extends State<StorageView> {
             name: name,
             space: space,
             visible: status.scanned[name] ?? 0,
+            trash: status.trash[name] ?? 0,
           ),
         Wrap(
           spacing: 12,
@@ -528,18 +530,21 @@ class _SpaceBar extends StatelessWidget {
     required this.name,
     required this.space,
     required this.visible,
+    required this.trash,
   });
 
   final String name;
   final VolumeSpace space;
   final int visible;
+  final int trash;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final hidden = max(0, space.total - space.free - visible);
+    final hidden = max(0, space.total - space.free - visible - trash);
     final parts = [
       ('Your files', visible, colors.primary),
+      if (trash > 0) ('Trash', trash, colors.error),
       ('Apps and system', hidden, colors.tertiary),
       ('Free', space.free, colors.surfaceContainerHighest),
     ];
@@ -591,34 +596,6 @@ class _SpaceBar extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// The folders above [path], each of which can be opened.
-class PathBar extends StatelessWidget {
-  const PathBar({super.key, required this.path, required this.onOpen});
-
-  final String path;
-  final ValueChanged<String> onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final parts = path.isEmpty ? <String>[] : path.split('/');
-    return Wrap(
-      children: [
-        TextButton(onPressed: () => onOpen(''), child: const Text('Phone')),
-        for (var i = 0; i < parts.length; i++) ...[
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Icon(Icons.chevron_right, size: 18),
-          ),
-          TextButton(
-            onPressed: () => onOpen(parts.take(i + 1).join('/')),
-            child: Text(parts[i]),
-          ),
-        ],
-      ],
     );
   }
 }

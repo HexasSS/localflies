@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -15,63 +14,17 @@ import 'package:localfiles/core/phone_server.dart';
 import 'package:localfiles/core/shared_tree.dart';
 import 'package:path/path.dart' as p;
 
+import 'support.dart';
+
 Matcher refusedWith(int status) =>
     throwsA(isA<FriendlyException>().having((e) => e.status, 'status', status));
-
-/// Forwards connections and cuts the first [cuts] of them after
-/// [bytesBeforeCut] bytes, like Wi-Fi that drops in the middle of a copy.
-/// From connection [deadAfter] on, nothing gets through.
-class FlakyProxy {
-  FlakyProxy(this._server, this.cuts, this.bytesBeforeCut);
-
-  static Future<FlakyProxy> start(int target, int cuts, int bytes) async {
-    final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final proxy = FlakyProxy(server, cuts, bytes);
-    server.listen((client) async {
-      final upstream = await Socket.connect('127.0.0.1', target);
-      proxy.connections++;
-      if (proxy.connections > proxy.deadAfter) {
-        client.destroy();
-        upstream.destroy();
-        return;
-      }
-      final cut = proxy.connections <= proxy.cuts;
-      var sent = 0;
-      void end() {
-        client.destroy();
-        upstream.destroy();
-      }
-
-      client.done.ignore();
-      upstream.done.ignore();
-      client.listen(upstream.add, onDone: end, onError: (_) => end());
-      upstream.listen(
-        (data) {
-          sent += data.length;
-          if (cut && sent > proxy.bytesBeforeCut) return end();
-          client.add(data);
-        },
-        onDone: end,
-        onError: (_) => end(),
-      );
-    });
-    return proxy;
-  }
-
-  final ServerSocket _server;
-  final int cuts;
-  final int bytesBeforeCut;
-  int connections = 0;
-  int deadAfter = 1 << 30;
-  int get port => _server.port;
-  Future<void> stop() => _server.close();
-}
 
 void main() {
   late Directory temp;
   late Directory shared;
   late Directory pc;
   late PhoneServer server;
+  final filters = <MediaFilter>[];
   final identity = Identity.generate();
 
   Future<PhoneServer> startServer([Identity? id]) async {
@@ -79,12 +32,17 @@ void main() {
       identity: id ?? identity,
       deviceName: 'Test phone',
       tree: SharedTree({'Internal storage': shared.path}),
-      media: (kind, offset, limit) async => [
-        if (kind != MediaKind.videos)
-          const RemoteEntry(path: 'p.jpg', isFolder: false),
-        if (kind != MediaKind.photos)
-          const RemoteEntry(path: 'v.mp4', isFolder: false, isVideo: true),
-      ],
+      albums: (_) async => [],
+      media: (filter, offset, limit) async {
+        filters.add(filter);
+        final kind = filter.kind;
+        return [
+          if (kind != MediaKind.videos)
+            const RemoteEntry(path: 'p.jpg', isFolder: false),
+          if (kind != MediaKind.photos)
+            const RemoteEntry(path: 'v.mp4', isFolder: false, isVideo: true),
+        ];
+      },
       thumbnail: (file, size) async => Uint8List.fromList([1, 2, 3]),
     );
     await result.start(port: 0, address: InternetAddress.loopbackIPv4);
@@ -170,6 +128,7 @@ void main() {
         deviceName: 'Test phone',
         tree: SharedTree({}),
         media: (_, _, _) async => [],
+        albums: (_) async => [],
         thumbnail: (_, _) async => null,
         collectWindow: const Duration(milliseconds: 50),
       );
@@ -268,7 +227,7 @@ void main() {
         ),
       );
       await expectLater(client.list(''), refusedWith(401));
-      await expectLater(client.media(), refusedWith(401));
+      await expectLater(client.media(const MediaFilter()), refusedWith(401));
       await expectLater(client.thumbnail('x', 100), refusedWith(401));
       await expectLater(client.openFile('x'), refusedWith(401));
       client.close();
@@ -486,11 +445,23 @@ void main() {
   test('the photo grid can be filtered', () async {
     final client = PcClient(await pair(server));
     Future<List<String>> names(MediaKind kind) async => [
-      for (final entry in await client.media(kind: kind)) entry.name,
+      for (final entry in await client.media(MediaFilter(kind: kind)))
+        entry.name,
     ];
     expect(await names(MediaKind.all), ['p.jpg', 'v.mp4']);
     expect(await names(MediaKind.photos), ['p.jpg']);
     expect(await names(MediaKind.videos), ['v.mp4']);
+
+    await client.media(
+      MediaFilter(
+        album: 'a & b',
+        oldestFirst: true,
+        from: DateTime(2024, 3, 5),
+      ),
+    );
+    expect(filters.last.album, 'a & b');
+    expect(filters.last.oldestFirst, isTrue);
+    expect(filters.last.from, DateTime(2024, 3, 5));
     client.close();
   });
 

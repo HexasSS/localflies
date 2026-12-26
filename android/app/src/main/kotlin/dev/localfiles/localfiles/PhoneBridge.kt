@@ -7,8 +7,10 @@ import android.app.NotificationManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaScannerConnection
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
@@ -36,6 +38,10 @@ import kotlin.math.max
 @SuppressLint("StaticFieldLeak") // The activity clears itself when destroyed.
 object PhoneBridge {
     const val NOTIFICATIONS = 1
+
+    /** When a photo was taken, or changed if it does not say. */
+    private const val TAKEN =
+        "COALESCE(${FileColumns.DATE_TAKEN}, ${FileColumns.DATE_MODIFIED} * 1000)"
 
     var activity: Activity? = null
     private var notificationsResult: MethodChannel.Result? = null
@@ -88,9 +94,18 @@ object PhoneBridge {
             "media" -> background(result) {
                 media(
                     call.argument<String>("kind")!!,
+                    call.argument<String>("album"),
+                    call.argument<Boolean>("oldestFirst")!!,
+                    call.argument<Number>("from")?.toLong(),
                     call.argument<Int>("offset")!!,
                     call.argument<Int>("limit")!!,
                 )
+            }
+            "albums" -> background(result) { albums(call.argument<String>("kind")!!) }
+            "scan" -> {
+                val paths = call.arguments<List<String>>()!!
+                MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null)
+                result.success(null)
             }
             "thumbnail" -> background(result) {
                 thumbnail(File(call.argument<String>("path")!!), call.argument<Int>("size")!!)
@@ -177,50 +192,101 @@ object PhoneBridge {
         }
     }
 
-    /** Photos, videos or both, of all volumes, newest first. */
-    private fun media(kind: String, offset: Int, limit: Int): List<Map<String, Any?>> {
-        val types = when (kind) {
-            "photos" -> "${FileColumns.MEDIA_TYPE_IMAGE}"
-            "videos" -> "${FileColumns.MEDIA_TYPE_VIDEO}"
-            else -> "${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO}"
+    private fun types(kind: String): String = when (kind) {
+        "photos" -> "${FileColumns.MEDIA_TYPE_IMAGE}"
+        "videos" -> "${FileColumns.MEDIA_TYPE_VIDEO}"
+        else -> "${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO}"
+    }
+
+    /**
+     * Photos, videos or both, of all volumes or one album. [from] starts the list
+     * at a moment: before it for newest first, at or after it for oldest first.
+     */
+    private fun media(
+        kind: String,
+        album: String?,
+        oldestFirst: Boolean,
+        from: Long?,
+        offset: Int,
+        limit: Int,
+    ): List<Map<String, Any?>> {
+        val arguments = Bundle().apply {
+            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+            putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+            if (album != null) {
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(album))
+            }
         }
+        var extra = if (album == null) "" else " AND ${FileColumns.BUCKET_ID} = ?"
+        if (from != null) extra += " AND $TAKEN ${if (oldestFirst) ">=" else "<"} $from"
+        val found = mutableListOf<Map<String, Any?>>()
+        queryMedia(kind, extra, arguments, oldestFirst) { cursor -> found += mediaRow(cursor) }
+        return found
+    }
+
+    /** Every folder with photos or videos. The newest item is its cover. */
+    private fun albums(kind: String): List<Map<String, Any?>> {
+        class Found(val name: String, val cover: Map<String, Any?>, var count: Int = 0)
+
+        val albums = linkedMapOf<String, Found>()
+        queryMedia(kind, "", Bundle()) { cursor ->
+            val id = cursor.getString(4) ?: return@queryMedia
+            albums.getOrPut(id) {
+                Found(cursor.getString(5) ?: "Internal storage", mediaRow(cursor))
+            }.count++
+        }
+        return albums.map { (id, album) ->
+            mapOf(
+                "id" to id,
+                "name" to album.name,
+                "count" to album.count,
+                "cover" to album.cover,
+            )
+        }
+    }
+
+    private fun mediaRow(cursor: Cursor): Map<String, Any?> = mapOf(
+        "path" to cursor.getString(0),
+        "video" to (cursor.getInt(1) == FileColumns.MEDIA_TYPE_VIDEO),
+        "taken" to if (cursor.isNull(2)) cursor.getLong(3) * 1000 else cursor.getLong(2),
+    )
+
+    private fun queryMedia(
+        kind: String,
+        extraSelection: String,
+        arguments: Bundle,
+        oldestFirst: Boolean = false,
+        onRow: (Cursor) -> Unit,
+    ) {
         val columns = arrayOf(
             FileColumns.DATA,
             FileColumns.MEDIA_TYPE,
             FileColumns.DATE_TAKEN,
             FileColumns.DATE_MODIFIED,
+            FileColumns.BUCKET_ID,
+            FileColumns.BUCKET_DISPLAY_NAME,
         )
-        val arguments = Bundle().apply {
-            putString(
-                ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${FileColumns.MEDIA_TYPE} IN ($types)",
-            )
-            putString(
-                ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
-                "COALESCE(${FileColumns.DATE_TAKEN}, ${FileColumns.DATE_MODIFIED} * 1000) DESC, " +
-                    "${FileColumns._ID} DESC",
-            )
-            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
-            putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
-        }
-        val found = mutableListOf<Map<String, Any?>>()
+        arguments.putString(
+            ContentResolver.QUERY_ARG_SQL_SELECTION,
+            "${FileColumns.DATA} IS NOT NULL AND " +
+                "${FileColumns.MEDIA_TYPE} IN (${types(kind)})$extraSelection",
+        )
+        arguments.putString(
+            ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+            if (oldestFirst) {
+                "$TAKEN ASC, ${FileColumns._ID} ASC"
+            } else {
+                "$TAKEN DESC, ${FileColumns._ID} DESC"
+            },
+        )
         context.contentResolver.query(
             MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
             columns,
             arguments,
             null,
         )?.use { cursor ->
-            while (cursor.moveToNext()) {
-                val path = cursor.getString(0) ?: continue
-                val taken = if (cursor.isNull(2)) cursor.getLong(3) * 1000 else cursor.getLong(2)
-                found += mapOf(
-                    "path" to path,
-                    "video" to (cursor.getInt(1) == FileColumns.MEDIA_TYPE_VIDEO),
-                    "taken" to taken,
-                )
-            }
+            while (cursor.moveToNext()) onRow(cursor)
         }
-        return found
     }
 
     private fun thumbnail(file: File, size: Int): ByteArray? {

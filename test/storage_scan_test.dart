@@ -56,6 +56,14 @@ void main() {
       expect(folders['Internal storage/Android/media']!.closed, isFalse);
     });
 
+    test('counts the trash apart from the files', () async {
+      await put('.localfiles-trash/1/item/old.mp4', 7000);
+      final result = scanFolders(roots);
+      expect(result.trash, {'Internal storage': 7000});
+      expect(result.folders['Internal storage']!.bytes, 6310);
+      expect(result.largest(null).first.name, 'b.mp4');
+    });
+
     test('sorts the largest files and groups them by kind', () {
       final result = scanFolders(roots);
       expect(result.largest(null).map((file) => file.name), [
@@ -111,7 +119,8 @@ void main() {
         identity: identity,
         deviceName: 'Test phone',
         tree: SharedTree(roots),
-        media: (kind, offset, limit) async => [],
+        media: (filter, offset, limit) async => [],
+        albums: (_) async => [],
         thumbnail: (file, size) async => null,
         space: () async => {'Internal storage': (total: 9000, free: 1000)},
       );

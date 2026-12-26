@@ -1,14 +1,12 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'connection_retry.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pc_client.dart';
-
-enum Clash { replace, keepBoth, skip }
 
 /// Turns a phone file name into one that Windows accepts and that cannot
 /// point outside the chosen folder.
@@ -33,52 +31,60 @@ class CopyProgress {
   String current = '';
   final List<String> failed = [];
   int skipped = 0;
+
+  /// Keeps going after a problem with one item, but not after one that would
+  /// hit every other item too.
+  Future<void> recordFailure(String name, Future<void> Function() work) async {
+    try {
+      await work();
+    } on ConnectionLostException {
+      rethrow;
+    } on FriendlyException catch (error) {
+      if (error.status == 401) rethrow;
+      failed.add('$name: ${error.message}');
+    } on FileSystemException catch (error) {
+      failed.add('$name: ${error.osError?.message ?? error.message}');
+    }
+  }
 }
 
-class CopyCancelled implements Exception {}
-
-bool isConnectionError(Object error) =>
-    error is ConnectionLostException ||
-    error is TimeoutException ||
-    (error is IOException && error is! FileSystemException);
+/// A copy in either direction, for the progress bar.
+abstract interface class RunningCopy {
+  CopyProgress get progress;
+  void cancel();
+}
 
 /// Copies files and folders from the phone. Data goes to a `.part` file that
 /// is renamed only when complete, so a half-copied file never looks finished.
-class Copier {
+class Copier implements RunningCopy {
   Copier({
     required this.phoneId,
-    required this.client,
+    required PcClient? Function() client,
     required this.onClash,
-    this.reconnect,
+    Future<void> Function()? reconnect,
     this.onProgress,
-    this.retryDelay = const Duration(seconds: 1),
-  });
-
-  /// Tries in a row without receiving anything before giving up.
-  static const _attempts = 5;
+    Duration retryDelay = const Duration(seconds: 1),
+  }) : _connection = ConnectionRetry(
+         client: client,
+         reconnect: reconnect,
+         delay: retryDelay,
+       );
 
   final String phoneId;
-
-  /// The current connection. It changes when the phone gets a new address, and
-  /// is null once the phone was forgotten.
-  final PcClient? Function() client;
-
-  /// Looks for the phone again before another try.
-  final Future<void> Function()? reconnect;
+  final ConnectionRetry _connection;
 
   /// Asked before anything on the PC would be overwritten.
   final Future<Clash> Function(String existingPath) onClash;
   final void Function(CopyProgress)? onProgress;
-  final Duration retryDelay;
+  @override
   final progress = CopyProgress();
 
   /// Files this copy wrote, in lower case because Windows ignores case. They
   /// are never replaced by a later item of the same copy.
   final _written = <String>{};
-  int _received = 0;
-  bool _cancelled = false;
 
-  void cancel() => _cancelled = true;
+  @override
+  void cancel() => _connection.cancel();
 
   /// Throws [ConnectionLostException] when the phone stays away. Copying the
   /// same items again then continues where this stopped.
@@ -92,10 +98,10 @@ class Copier {
       ..bytesTotal = jobs.fold(0, (sum, job) => sum + job.$1.size);
     _report();
     for (final (entry, target) in jobs) {
-      _checkCancelled();
+      _connection.checkCancelled();
       progress.current = entry.name;
       final before = progress.bytesDone;
-      await _recordFailure(entry, () async {
+      await progress.recordFailure(entry.name, () async {
         await _copyFile(entry, target);
         progress.filesDone++;
       });
@@ -105,69 +111,26 @@ class Copier {
     return progress;
   }
 
-  /// Keeps going after a problem with one item, but not after one that would
-  /// hit every other item too.
-  Future<void> _recordFailure(
-    RemoteEntry entry,
-    Future<void> Function() work,
-  ) async {
-    try {
-      await work();
-    } on ConnectionLostException {
-      rethrow;
-    } on FriendlyException catch (error) {
-      if (error.status == 401) rethrow;
-      progress.failed.add('${entry.name}: ${error.message}');
-    } on FileSystemException catch (error) {
-      final reason = error.osError?.message ?? error.message;
-      progress.failed.add('${entry.name}: $reason');
-    }
-  }
-
   Future<void> _collect(
     RemoteEntry entry,
     String folder,
     List<(RemoteEntry, String)> jobs,
   ) async {
-    _checkCancelled();
+    _connection.checkCancelled();
     final target = p.join(folder, safeWindowsName(entry.name));
     if (!entry.isFolder) {
       jobs.add((entry, target));
       return;
     }
-    await _recordFailure(entry, () async {
-      final children = await _retry((client) => client.list(entry.path));
+    await progress.recordFailure(entry.name, () async {
+      final children = await _connection.run(
+        (client) => client.list(entry.path),
+      );
       await Directory(target).create(recursive: true);
       for (final child in children) {
         await _collect(child, target, jobs);
       }
     });
-  }
-
-  /// Repeats [work] while the connection is the problem. Every byte that
-  /// arrives resets the count, so a long file survives any number of drops.
-  Future<T> _retry<T>(Future<T> Function(PcClient) work) async {
-    for (var attempt = 1; ; attempt++) {
-      _checkCancelled();
-      final before = _received;
-      try {
-        final current = client();
-        if (current == null) throw CopyCancelled();
-        return await work(current);
-      } catch (error) {
-        if (!isConnectionError(error)) rethrow;
-        if (_received > before) attempt = 1;
-        if (attempt >= _attempts) {
-          throw const ConnectionLostException(
-            'The connection to the phone was lost. Copy the same files again '
-            'to continue where it stopped.',
-          );
-        }
-      }
-      _checkCancelled();
-      await Future<void>.delayed(retryDelay * attempt);
-      await reconnect?.call();
-    }
   }
 
   Future<void> _copyFile(RemoteEntry entry, String wanted) async {
@@ -177,7 +140,7 @@ class Copier {
       target = await _freeName(target);
     } else if (await _exists(target)) {
       switch (await onClash(target)) {
-        case Clash.skip:
+        case Clash.skip || Clash.ask:
           progress.skipped++;
           return;
         case Clash.keepBoth:
@@ -187,7 +150,9 @@ class Copier {
       }
     }
     final start = progress.bytesDone;
-    final part = await _retry((client) => _fetch(client, entry, target, start));
+    final part = await _connection.run(
+      (client) => _fetch(client, entry, target, start),
+    );
     if (!replace && await _exists(target)) target = await _freeName(target);
     await part.rename(target);
     _written.add(target.toLowerCase());
@@ -230,16 +195,18 @@ class Copier {
     var written = offset;
     try {
       await for (final chunk in response.timeout(bodyTimeout)) {
-        _checkCancelled();
+        _connection.checkCancelled();
         await file.writeFrom(chunk);
         written += chunk.length;
-        _received += chunk.length;
+        _connection.bytesMoved += chunk.length;
         progress.bytesDone = start + written;
         _report();
       }
       await file.flush();
     } finally {
       await file.close();
+      // Nobody will continue a cancelled copy, so it must not take up space.
+      if (_connection.isCancelled) await part.delete();
     }
     if (written != total) throw const SocketException('Copy was cut short');
     if (etag != expected) {
@@ -267,10 +234,6 @@ class Copier {
       final candidate = '$base ($number)$extension';
       if (!await _exists(candidate)) return candidate;
     }
-  }
-
-  void _checkCancelled() {
-    if (_cancelled) throw CopyCancelled();
   }
 
   void _report() => onProgress?.call(progress);

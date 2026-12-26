@@ -75,7 +75,7 @@ class _FilesViewState extends State<FilesView> {
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
         child: Row(
           children: [
-            Expanded(child: Wrap(children: _breadcrumbs())),
+            Expanded(child: PathBar(path: _path, onOpen: _open)),
             IconButton(
               tooltip: 'Refresh',
               onPressed: () => _open(_path),
@@ -87,23 +87,6 @@ class _FilesViewState extends State<FilesView> {
       Expanded(child: _content()),
     ],
   );
-
-  List<Widget> _breadcrumbs() {
-    final parts = _path.isEmpty ? <String>[] : _path.split('/');
-    return [
-      TextButton(onPressed: () => _open(''), child: const Text('Phone')),
-      for (var i = 0; i < parts.length; i++) ...[
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
-          child: Icon(Icons.chevron_right, size: 18),
-        ),
-        TextButton(
-          onPressed: () => _open(parts.take(i + 1).join('/')),
-          child: Text(parts[i]),
-        ),
-      ],
-    ];
-  }
 
   Widget _content() {
     if (_error case final error?) {
@@ -165,5 +148,33 @@ class _FilesViewState extends State<FilesView> {
     String two(int value) => '$value'.padLeft(2, '0');
     return '${formatSize(entry.size)}    '
         '${date.year}-${two(date.month)}-${two(date.day)}';
+  }
+}
+
+/// The folders above [path], each of which can be opened.
+class PathBar extends StatelessWidget {
+  const PathBar({super.key, required this.path, required this.onOpen});
+
+  final String path;
+  final ValueChanged<String> onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = path.isEmpty ? <String>[] : path.split('/');
+    return Wrap(
+      children: [
+        TextButton(onPressed: () => onOpen(''), child: const Text('Phone')),
+        for (var i = 0; i < parts.length; i++) ...[
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Icon(Icons.chevron_right, size: 18),
+          ),
+          TextButton(
+            onPressed: () => onOpen(parts.take(i + 1).join('/')),
+            child: Text(parts[i]),
+          ),
+        ],
+      ],
+    );
   }
 }
