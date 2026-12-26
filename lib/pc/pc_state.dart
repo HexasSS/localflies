@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../core/pc_client.dart';
 import '../core/store.dart';
 import '../core/uploader.dart';
+import 'backup_state.dart';
 
 /// Words for the person, whatever went wrong.
 String explain(Object error) => switch (error) {
@@ -30,6 +31,7 @@ class PcState extends ChangeNotifier {
   final int findPort;
   PcClient? client;
   RunningCopy? copier;
+  late final backup = BackupState(this, _store.beside('backup.json'));
 
   /// Counts changes to the phone's files, so that views know to reload.
   final changes = ValueNotifier(0);
@@ -40,6 +42,7 @@ class PcState extends ChangeNotifier {
     if (saved['phone'] case final Map<String, dynamic> phone) {
       client = PcClient(PairedPhone.fromJson(phone));
     }
+    await backup.load();
   }
 
   Future<void> usePhone(PairedPhone phone) async {
@@ -54,6 +57,7 @@ class PcState extends ChangeNotifier {
     final old = client;
     client = null;
     notifyListeners();
+    await backup.forgetPhone();
     await _store.write({});
     try {
       await old?.unpair();

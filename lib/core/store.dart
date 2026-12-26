@@ -8,6 +8,9 @@ import 'package:path/path.dart' as p;
 class JsonStore {
   JsonStore(String folder, String name) : _file = File(p.join(folder, name));
 
+  /// Another file in the same folder.
+  JsonStore beside(String name) => JsonStore(_file.parent.path, name);
+
   final File _file;
   Future<void> _last = Future.value();
 

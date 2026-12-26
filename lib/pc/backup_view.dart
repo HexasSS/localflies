@@ -1,0 +1,312 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'actions.dart';
+import 'backup_state.dart';
+import 'browser.dart';
+import 'dialogs.dart';
+import 'pc_state.dart';
+
+/// Turns the automatic photo backup on and off, and says how it is going.
+class BackupView extends StatelessWidget {
+  const BackupView({super.key, required this.backup});
+
+  final BackupState backup;
+
+  /// Asks for the folder and for which photos. Nothing changes until both are
+  /// answered.
+  Future<void> _setUp(BuildContext context) async {
+    final folder = await getDirectoryPath(
+      initialDirectory: backup.folder,
+      confirmButtonText: 'Back up here',
+    );
+    if (folder == null || !context.mounted) return;
+    final onlyNew = await showDialog<bool>(
+      context: context,
+      builder: (context) => _WhichPhotos(folder: folder),
+    );
+    if (onlyNew == null || !context.mounted) return;
+    await _try(
+      context,
+      () => withProgress(
+        context,
+        onlyNew ? 'Noting what is on your phone' : 'Turning on',
+        () => backup.setUp(folder, onlyNew: onlyNew),
+      ),
+    );
+  }
+
+  Future<void> _switch(BuildContext context, bool on) async {
+    if (on && backup.folder == null) return _setUp(context);
+    await _try(context, on ? backup.turnOn : backup.turnOff);
+  }
+
+  Future<void> _try(BuildContext context, Future<void> Function() work) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await work();
+    } on Exception catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(explain(error))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: backup,
+    builder: (context, _) {
+      final folder = backup.folder;
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          Text(
+            'Photo backup',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 640),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Back up photos and videos'),
+                    subtitle: const Text(
+                      'Copies new ones from your phone to this computer by '
+                      'itself.',
+                    ),
+                    value: backup.isOn,
+                    onChanged: (on) => _switch(context, on),
+                  ),
+                  if (folder != null)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(folder),
+                      subtitle: Text(
+                        backup.since == null
+                            ? 'All photos and videos'
+                            : 'Only from '
+                                  '${_dayAndTime(context, backup.since!)} on',
+                      ),
+                      trailing: Wrap(
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: () =>
+                                _try(context, () => openFolder(folder)),
+                            child: const Text('Open folder'),
+                          ),
+                          TextButton(
+                            onPressed: () => _setUp(context),
+                            child: const Text('Change'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (backup.isOn) _Status(backup: backup),
+                  const SizedBox(height: 24),
+                  Text(
+                    'When it runs',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  const _Point(
+                    'This app must be open on the computer. It can be '
+                    'minimized. While the app is closed or the computer '
+                    'sleeps, nothing is copied.',
+                  ),
+                  const _Point(
+                    'Sharing must be on in the phone app, and both devices '
+                    'must use the same Wi-Fi.',
+                  ),
+                  const _Point(
+                    'New photos are looked for every two minutes. What was '
+                    'missed is copied the next time.',
+                  ),
+                  const _Point(
+                    'It only copies. Nothing on the phone is changed or '
+                    'deleted, and deleting a photo there keeps its copy here.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+String _dayAndTime(BuildContext context, DateTime date) {
+  final words = MaterialLocalizations.of(context);
+  return '${words.formatMediumDate(date)}, '
+      '${words.formatTimeOfDay(TimeOfDay.fromDateTime(date))}';
+}
+
+class _Status extends StatelessWidget {
+  const _Status({required this.backup});
+
+  final BackupState backup;
+
+  @override
+  Widget build(BuildContext context) {
+    final running = backup.running;
+    final total = running?.filesTotal;
+    final (icon, text) = switch (backup.status) {
+      BackupStatus.off => (Icons.backup_outlined, ''),
+      BackupStatus.otherPhone => (
+        Icons.phonelink_setup,
+        'The phone was paired again, so the backup is paused. Continue with '
+            'the phone that is connected now? Photos that are already in the '
+            'folder are not copied again.',
+      ),
+      BackupStatus.waitingForPhone => (
+        Icons.wifi_find,
+        'Waiting for your phone. Check that sharing is on and that both '
+            'devices use the same Wi-Fi.',
+      ),
+      BackupStatus.running when total == null || total == 0 => (
+        Icons.sync,
+        'Looking for new photos',
+      ),
+      BackupStatus.running => (
+        Icons.sync,
+        'Copying ${running!.current}, ${running.filesDone} of $total done '
+            '(${formatSize(running.bytesDone)} of '
+            '${formatSize(running.bytesTotal)})',
+      ),
+      BackupStatus.blocked => (Icons.error_outline, backup.problem!),
+      BackupStatus.upToDate => (
+        backup.failed.isEmpty ? Icons.check_circle : Icons.error_outline,
+        backup.failed.isEmpty
+            ? 'Up to date. Last checked '
+                  '${_dayAndTime(context, backup.lastFinished!)}.'
+            : '${countOf(backup.failed.length, 'file')} could not be copied. '
+                  'The backup tries again by itself.',
+      ),
+    };
+    final isRunning = backup.status == BackupStatus.running;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(icon),
+          title: Text(text),
+          subtitle: Text('${countOf(backup.count, 'file')} backed up'),
+        ),
+        if (isRunning && total != null && total > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: LinearProgressIndicator(
+              value: running!.bytesTotal == 0
+                  ? null
+                  : (running.bytesDone / running.bytesTotal).clamp(0, 1),
+            ),
+          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (backup.status == BackupStatus.otherPhone)
+              FilledButton(
+                onPressed: backup.turnOn,
+                child: const Text('Continue the backup'),
+              )
+            else
+              FilledButton.tonal(
+                onPressed: isRunning ? null : backup.runNow,
+                child: const Text('Back up now'),
+              ),
+            if (backup.failed.isNotEmpty)
+              TextButton(
+                onPressed: () => showFailures(
+                  context,
+                  'Some files were not copied',
+                  [for (final it in backup.failed.values) it.message],
+                ),
+                child: const Text('Show which'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _Point extends StatelessWidget {
+  const _Point(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('•'),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text)),
+      ],
+    ),
+  );
+}
+
+class _WhichPhotos extends StatefulWidget {
+  const _WhichPhotos({required this.folder});
+
+  final String folder;
+
+  @override
+  State<_WhichPhotos> createState() => _WhichPhotosState();
+}
+
+class _WhichPhotosState extends State<_WhichPhotos> {
+  var _onlyNew = false;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Which photos and videos?'),
+    content: SizedBox(
+      width: 480,
+      child: RadioGroup<bool>(
+        groupValue: _onlyNew,
+        onChanged: (value) => setState(() => _onlyNew = value ?? false),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'They are copied to ${widget.folder}, with a folder for each '
+              'album.',
+            ),
+            const SizedBox(height: 12),
+            const RadioListTile(
+              contentPadding: EdgeInsets.zero,
+              value: false,
+              title: Text('All, also those already on the phone'),
+              subtitle: Text('The first time can take hours.'),
+            ),
+            const RadioListTile(
+              contentPadding: EdgeInsets.zero,
+              value: true,
+              title: Text('Only new ones from now on'),
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _onlyNew),
+        child: const Text('Turn on'),
+      ),
+    ],
+  );
+}
