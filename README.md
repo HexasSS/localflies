@@ -1,4 +1,4 @@
-# localfiles
+# localflies
 
 Browse the photos and files on your Android phone from a Windows PC, over your
 own Wi-Fi. No cable, no cloud, no account.
@@ -18,12 +18,12 @@ and does not exchange files with LocalSend.
 
 ## Use it
 
-1. Start localfiles on the phone, allow file access, and turn on sharing.
+1. Start localflies on the phone, allow file access, and turn on sharing.
 2. Tap **Pair a computer** on the phone.
-3. Start localfiles on the PC and choose the phone.
+3. Start localflies on the PC and choose the phone.
 4. Compare the six-digit code on both screens and confirm on both.
 
-Windows may ask to allow localfiles on private networks. Allow it.
+Windows may ask to allow localflies on private networks. Allow it.
 
 ## Build it
 

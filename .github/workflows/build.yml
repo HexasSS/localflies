@@ -40,7 +40,7 @@ jobs:
           flutter build apk --release --target-platform android-arm64
       - uses: actions/upload-artifact@v4
         with:
-          name: localfiles-android
+          name: localflies-android
           path: build/app/outputs/flutter-apk/app-release.apk
 
   windows:
@@ -58,5 +58,5 @@ jobs:
       - run: flutter build windows --release
       - uses: actions/upload-artifact@v4
         with:
-          name: localfiles-windows
+          name: localflies-windows
           path: build/windows/x64/runner/Release

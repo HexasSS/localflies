@@ -26,11 +26,11 @@ Future<void> main() async {
     await state.load();
     home = PcHome(state: state);
   }
-  runApp(LocalFilesApp(home: home));
+  runApp(LocalFliesApp(home: home));
 }
 
-class LocalFilesApp extends StatelessWidget {
-  const LocalFilesApp({super.key, required this.home});
+class LocalFliesApp extends StatelessWidget {
+  const LocalFliesApp({super.key, required this.home});
 
   final Widget home;
 
@@ -43,7 +43,7 @@ class LocalFilesApp extends StatelessWidget {
       ),
     );
     return MaterialApp(
-      title: 'localfiles',
+      title: 'localflies',
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
