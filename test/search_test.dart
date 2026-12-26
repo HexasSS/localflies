@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -90,8 +91,11 @@ void main() {
     expect(result.entries.first.name, 'n7.bin');
   });
 
-  test('only a paired PC can search', () async {
+  Future<(PhoneServer, PcClient)> startPhone({
+    SearchRun Function(Map<String, String>, SearchQuery) search = SearchRun.new,
+  }) async {
     final server = PhoneServer(
+      search: search,
       identity: Identity.generate(),
       deviceName: 'Test phone',
       tree: SharedTree(roots),
@@ -110,6 +114,11 @@ void main() {
     server.acceptPairing();
     final client = PcClient(await attempt.accepted);
     addTearDown(client.close);
+    return (server, client);
+  }
+
+  test('only a paired PC can search', () async {
+    final (server, client) = await startPhone();
 
     const query = SearchQuery(text: 'bali', kind: FileKind.document);
     final result = await client.search(query);
@@ -123,4 +132,62 @@ void main() {
       throwsA(isA<FriendlyException>().having((e) => e.status, 'status', 401)),
     );
   });
+
+  test('a newer search, or a PC that gives up, stops the older one', () async {
+    final runs = <_EndlessRun>[];
+    final (_, client) = await startPhone(
+      search: (roots, query) {
+        final run = _EndlessRun();
+        runs.add(run);
+        return run;
+      },
+    );
+    Future<void> until(bool Function() done) async {
+      while (!done()) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    final first = expectLater(
+      client.search(const SearchQuery(text: 'a')),
+      throwsA(
+        isA<FriendlyException>().having(
+          (e) => e.message,
+          'message',
+          contains('newer search'),
+        ),
+      ),
+    );
+    await until(() => runs.length == 1);
+    final stop = Completer<void>();
+    final second = expectLater(
+      client.search(const SearchQuery(text: 'ab'), stop: stop.future),
+      throwsA(isA<FriendlyException>()),
+    );
+    await first;
+    expect(runs.first.isCancelled, isTrue);
+    expect(runs.last.isCancelled, isFalse);
+
+    stop.complete();
+    await second;
+    await until(() => runs.last.isCancelled);
+  });
+}
+
+/// A search that only ends when it is cancelled.
+class _EndlessRun implements SearchRun {
+  final _result = Completer<SearchResult?>();
+
+  @override
+  bool isCancelled = false;
+
+  @override
+  Future<SearchResult?> get result => _result.future;
+
+  @override
+  void cancel() {
+    if (_result.isCompleted) return;
+    isCancelled = true;
+    _result.complete(null);
+  }
 }

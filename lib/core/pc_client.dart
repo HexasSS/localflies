@@ -274,15 +274,41 @@ class PcClient {
   Future<List<RemoteEntry>> list(String path) =>
       _entries('/v1/list', {'path': path});
 
-  Future<SearchResult> search(SearchQuery query) async => SearchResult.fromJson(
-    await _client.json(
+  /// When [stop] completes first, the request ends, and the phone stops
+  /// looking.
+  Future<SearchResult> search(SearchQuery query, {Future<void>? stop}) async {
+    final response = await _client.send(
       'GET',
       '/v1/search',
       query: query.toQuery(),
       headers: _auth,
-      timeout: const Duration(minutes: 2),
-    ),
-  );
+    );
+    final text = StringBuffer();
+    final done = Completer<void>();
+    final reading = utf8.decoder
+        .bind(response.timeout(bodyTimeout))
+        .listen(
+          text.write,
+          onError: done.completeError,
+          onDone: done.complete,
+          cancelOnError: true,
+        );
+    try {
+      await Future.any([
+        done.future,
+        ?stop?.then<void>(
+          (_) => throw const FriendlyException('The search was stopped.'),
+        ),
+      ]);
+    } finally {
+      // Ends the connection if the answer is not complete.
+      unawaited(reading.cancel());
+    }
+    if (!'$text'.endsWith('}')) throw const SocketException('Cut short');
+    final json = jsonDecode('$text') as Map<String, dynamic>;
+    if (json['error'] case final String error) throw FriendlyException(error);
+    return SearchResult.fromJson(json);
+  }
 
   Future<List<RemoteEntry>> media(
     MediaFilter filter, {

@@ -35,7 +35,7 @@ class _Phone extends PcClient {
   ];
 
   @override
-  Future<SearchResult> search(SearchQuery query) async {
+  Future<SearchResult> search(SearchQuery query, {Future<void>? stop}) async {
     asked.add(query);
     return SearchResult(found, found.length);
   }
@@ -94,6 +94,13 @@ void main() {
     state.changes.value++;
     await tester.pumpAndSettle();
     await tester.tap(find.text('Select all 2 shown'));
+    await tester.pumpAndSettle();
+    expect(selection.items.map((entry) => entry.path), ['S/Bali']);
+    // Nor are a folder and a file inside it ticked together.
+    await tester.tap(find.bySemanticsLabel('Select bali.txt'));
+    await tester.pumpAndSettle();
+    expect(selection.items.map((entry) => entry.path), ['S/Bali/bali.txt']);
+    await tester.tap(find.bySemanticsLabel('Select Bali'));
     await tester.pumpAndSettle();
     expect(selection.items.map((entry) => entry.path), ['S/Bali']);
     selection.clear();

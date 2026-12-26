@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/file_search.dart';
@@ -96,6 +98,9 @@ class _SearchViewState extends State<SearchView> {
   String? _error;
   int _request = 0;
 
+  /// Ends the request that is on its way.
+  Completer<void>? _stop;
+
   @override
   void initState() {
     super.initState();
@@ -105,6 +110,7 @@ class _SearchViewState extends State<SearchView> {
   @override
   void dispose() {
     widget.state.changes.removeListener(_onChange);
+    _stop?.complete();
     _text.dispose();
     super.dispose();
   }
@@ -145,17 +151,26 @@ class _SearchViewState extends State<SearchView> {
       _result = null;
       _error = null;
     });
-    // Also drops the answer to an earlier search that is still on its way.
-    _request++;
-    if (_sent != null) _load();
+    if (_sent != null) {
+      _load();
+    } else {
+      // Also drops the answer to an earlier search that is still on its way.
+      _request++;
+      _stop?.complete();
+      _stop = null;
+    }
   }
 
   Future<void> _load() async {
     final request = ++_request;
     final query = _sent!;
+    _stop?.complete();
+    final stop = _stop = Completer<void>();
     setState(() => _error = null);
     try {
-      final result = await widget.state.ask((client) => client.search(query));
+      final result = await widget.state.ask(
+        (client) => client.search(query, stop: stop.future),
+      );
       if (!mounted || request != _request) return;
       setState(() => _result = result);
     } catch (error) {

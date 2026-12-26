@@ -296,15 +296,23 @@ class Selection extends ChangeNotifier {
   bool contains(RemoteEntry entry) => _items.containsKey(entry.path);
 
   void toggle(RemoteEntry entry) {
-    if (_items.remove(entry.path) == null) _items[entry.path] = entry;
+    if (_items.remove(entry.path) == null) _add(entry);
     notifyListeners();
   }
 
   void addAll(List<RemoteEntry> entries) {
-    for (final entry in entries) {
-      _items[entry.path] = entry;
-    }
+    entries.forEach(_add);
     notifyListeners();
+  }
+
+  /// A folder and something inside it are never selected together: moving both
+  /// would take the item out of its folder. The later choice counts.
+  void _add(RemoteEntry entry) {
+    bool isWithin(String path, String folder) => path.startsWith('$folder/');
+    _items.removeWhere(
+      (path, _) => isWithin(path, entry.path) || isWithin(entry.path, path),
+    );
+    _items[entry.path] = entry;
   }
 
   /// Forgets what is no longer at these paths. The phone's storage does not

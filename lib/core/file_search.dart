@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 
@@ -189,4 +191,59 @@ SearchResult searchFiles(Map<String, String> roots, SearchQuery query) {
   }
   keepFirst();
   return SearchResult(found, total);
+}
+
+/// [searchFiles] in an isolate of its own, which can be stopped.
+class SearchRun {
+  SearchRun(Map<String, String> roots, SearchQuery query) {
+    _port.listen(
+      // Anything but a result is an error, or the isolate ending without one.
+      (message) => _finish(message is SearchResult ? message : null),
+    );
+    unawaited(_start(roots, query));
+  }
+
+  final _port = ReceivePort();
+  final _result = Completer<SearchResult?>();
+  Isolate? _isolate;
+  bool isCancelled = false;
+
+  /// Null when the search was cancelled or failed.
+  Future<SearchResult?> get result => _result.future;
+
+  Future<void> _start(Map<String, String> roots, SearchQuery query) async {
+    try {
+      final isolate = await Isolate.spawn(
+        _search,
+        (_port.sendPort, roots, query),
+        onError: _port.sendPort,
+        onExit: _port.sendPort,
+      );
+      if (_result.isCompleted) {
+        isolate.kill(priority: Isolate.immediate);
+      } else {
+        _isolate = isolate;
+      }
+    } catch (_) {
+      _finish(null);
+    }
+  }
+
+  static void _search((SendPort, Map<String, String>, SearchQuery) job) {
+    final (port, roots, query) = job;
+    Isolate.exit(port, searchFiles(roots, query));
+  }
+
+  void cancel() {
+    if (_result.isCompleted) return;
+    isCancelled = true;
+    _finish(null);
+  }
+
+  void _finish(SearchResult? found) {
+    if (_result.isCompleted) return;
+    _result.complete(found);
+    _isolate?.kill(priority: Isolate.immediate);
+    _port.close();
+  }
 }

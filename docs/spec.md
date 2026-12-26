@@ -113,11 +113,13 @@ address. Answers to that question are not trusted.
    a date of last change narrow the result, also without any words.
 3. Folders are found by their name only, so not once a type, size or date is
    chosen. Hidden files, the app's trash and folders that Android keeps closed
-   are not searched.
+   are not searched. A newer search stops the one before it.
 4. The PC gets the first 1,000 matches in the chosen order and says how many
    there are in all.
 5. Results can be opened, copied, moved, renamed, deleted and dragged out as in
    the other lists, or shown in their folder in Files.
+   A folder and something inside it cannot both be selected, and two folders
+   with one name are copied into separate folders.
 
 ## Duplicates
 
