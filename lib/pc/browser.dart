@@ -308,11 +308,20 @@ class Selection extends ChangeNotifier {
   /// A folder and something inside it are never selected together: moving both
   /// would take the item out of its folder. The later choice counts.
   void _add(RemoteEntry entry) {
-    bool isWithin(String path, String folder) => path.startsWith('$folder/');
-    _items.removeWhere(
-      (path, _) => isWithin(path, entry.path) || isWithin(entry.path, path),
-    );
-    _items[entry.path] = entry;
+    final path = entry.path;
+    // Thousands can be selected at once, so the folders above are looked up,
+    // and only a folder is compared with everything.
+    for (
+      var i = path.lastIndexOf('/');
+      i > 0;
+      i = path.lastIndexOf('/', i - 1)
+    ) {
+      _items.remove(path.substring(0, i));
+    }
+    if (entry.isFolder) {
+      _items.removeWhere((other, _) => other.startsWith('$path/'));
+    }
+    _items[path] = entry;
   }
 
   /// Forgets what is no longer at these paths. The phone's storage does not
