@@ -54,6 +54,18 @@ address. Answers to that question are not trusted.
     copies, which continue where they stopped.
 11. Sharing runs only while switched on, with a visible notification.
 
+## Drag and drop
+
+- Files and folders dropped from Windows on the Files screen are copied into the
+  phone folder that is open, with the same questions as any other copy. The list
+  of storages does not accept a drop.
+- Files dragged from Photos or Files to a Windows folder are copied there. If the
+  dragged file is selected, all selected files go along. Windows writes these
+  files, so it asks its own questions about taken names.
+- Folders cannot be dragged out, because Windows wants every file listed before
+  the drag starts. "Copy to this computer" does copy folders.
+- A file that changed on the phone since it was listed is refused, not mixed.
+
 ## Android limits
 
 - "All files access" is needed. Other apps' folders in `Android/data` stay closed.

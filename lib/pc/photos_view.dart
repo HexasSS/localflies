@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/models.dart';
 import 'albums_view.dart';
 import 'browser.dart';
+import 'drag_drop.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
 
@@ -289,15 +290,20 @@ class _PhotosViewState extends State<PhotosView> {
                   crossAxisSpacing: 6,
                 ),
                 itemCount: entries.length,
-                itemBuilder: (context, index) => _PhotoTile(
+                itemBuilder: (context, index) => DragOut(
                   state: widget.state,
                   selection: widget.selection,
                   entry: entries[index],
-                  onOpen: () => showViewer(
-                    context,
-                    widget.state,
-                    all,
-                    all.indexOf(entries[index]),
+                  child: _PhotoTile(
+                    state: widget.state,
+                    selection: widget.selection,
+                    entry: entries[index],
+                    onOpen: () => showViewer(
+                      context,
+                      widget.state,
+                      all,
+                      all.indexOf(entries[index]),
+                    ),
                   ),
                 ),
               ),

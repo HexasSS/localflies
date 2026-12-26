@@ -2,16 +2,25 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
 import 'browser.dart';
+import 'drag_drop.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
 import 'thumbnail.dart';
 
 /// Walks through the phone's folders.
 class FilesView extends StatefulWidget {
-  const FilesView({super.key, required this.state, required this.selection});
+  const FilesView({
+    super.key,
+    required this.state,
+    required this.selection,
+    required this.onCopyToPhone,
+  });
 
   final PcState state;
   final Selection selection;
+
+  /// Copies files and folders of this computer into a folder on the phone.
+  final Future<void> Function(List<String> paths, String folder) onCopyToPhone;
 
   @override
   State<FilesView> createState() => _FilesViewState();
@@ -53,6 +62,12 @@ class _FilesViewState extends State<FilesView> {
     }
   }
 
+  Future<void> _copyHere(List<String> paths) async {
+    final folder = _path;
+    await widget.onCopyToPhone(paths, folder);
+    if (mounted && _path == folder) await _open(folder);
+  }
+
   void _tap(RemoteEntry entry) {
     if (entry.isFolder) {
       _open(entry.path);
@@ -84,7 +99,14 @@ class _FilesViewState extends State<FilesView> {
           ],
         ),
       ),
-      Expanded(child: _content()),
+      Expanded(
+        child: DropIn(
+          label: 'Copy to ${_path.split('/').last}',
+          // The phone's storage as a whole is no place to put files.
+          onDrop: _path.isEmpty ? null : _copyHere,
+          child: _content(),
+        ),
+      ),
     ],
   );
 
@@ -126,7 +148,14 @@ class _FilesViewState extends State<FilesView> {
     );
   }
 
-  Widget _row(RemoteEntry entry) => ListTile(
+  Widget _row(RemoteEntry entry) => DragOut(
+    state: widget.state,
+    selection: widget.selection,
+    entry: entry,
+    child: _tile(entry),
+  );
+
+  Widget _tile(RemoteEntry entry) => ListTile(
     selected: widget.selection.contains(entry),
     leading: Row(
       mainAxisSize: MainAxisSize.min,

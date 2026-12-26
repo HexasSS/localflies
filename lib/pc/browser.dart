@@ -38,17 +38,52 @@ class _BrowserPageState extends State<BrowserPage> {
     final items = _selection.items;
     final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
     if (folder == null || !mounted || state.copier != null) return;
+    await _run(
+      (onClash) => state.copy(items, folder, onClash),
+      clashQuestion: 'What should happen to the file on this computer?',
+      action: SnackBarAction(
+        label: 'Open folder',
+        onPressed: () => _openFolder(folder),
+      ),
+      onCopied: _selection.clear,
+    );
+  }
+
+  Future<void> _copyToPhone(List<String> paths, String folder) async {
+    if (state.copier != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Wait until the current copy is finished.'),
+        ),
+      );
+      return;
+    }
+    await _run(
+      (onClash) => state.copyToPhone(paths, folder, onClash),
+      clashQuestion:
+          'What should happen to the file on the phone? A replaced file goes '
+          "to the phone's trash.",
+    );
+  }
+
+  /// Runs a copy in either direction, and tells how it ended.
+  Future<void> _run(
+    Future<CopyProgress> Function(Future<Clash> Function(String path)) copy, {
+    required String clashQuestion,
+    SnackBarAction? action,
+    VoidCallback? onCopied,
+  }) async {
     Clash? forAll;
     String message;
-    var showFolder = true;
+    var showAction = true;
     try {
-      final result = await state.copy(items, folder, (path) async {
+      final result = await copy((path) async {
         if (forAll case final answer?) return answer;
-        final (answer, all) = await _askClash(path);
+        final (answer, all) = await _askClash(path, clashQuestion);
         if (all) forAll = answer;
         return answer;
       });
-      _selection.clear();
+      onCopied?.call();
       message = _summary(result);
       if (result.failed.isNotEmpty && mounted) {
         await _showFailures(result.failed);
@@ -57,19 +92,11 @@ class _BrowserPageState extends State<BrowserPage> {
       message = 'Copy cancelled. Files that were finished are kept.';
     } catch (error) {
       message = explain(error);
-      showFolder = false;
+      showAction = false;
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        action: showFolder
-            ? SnackBarAction(
-                label: 'Open folder',
-                onPressed: () => _openFolder(folder),
-              )
-            : null,
-      ),
+      SnackBar(content: Text(message), action: showAction ? action : null),
     );
   }
 
@@ -87,7 +114,7 @@ class _BrowserPageState extends State<BrowserPage> {
     await Process.start(command, [folder], mode: ProcessStartMode.detached);
   }
 
-  Future<(Clash, bool)> _askClash(String path) async {
+  Future<(Clash, bool)> _askClash(String path, String question) async {
     if (!mounted) return (Clash.skip, true);
     var all = false;
     final answer = await showDialog<Clash>(
@@ -99,7 +126,7 @@ class _BrowserPageState extends State<BrowserPage> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('What should happen to the file on this computer?'),
+              Text(question),
               const SizedBox(height: 12),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
@@ -209,7 +236,11 @@ class _BrowserPageState extends State<BrowserPage> {
                   index: _tab,
                   children: [
                     PhotosView(state: state, selection: _selection),
-                    FilesView(state: state, selection: _selection),
+                    FilesView(
+                      state: state,
+                      selection: _selection,
+                      onCopyToPhone: _copyToPhone,
+                    ),
                   ],
                 ),
               ),

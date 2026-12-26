@@ -4,8 +4,10 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/connection_retry.dart';
 import 'package:localfiles/core/copier.dart';
 import 'package:localfiles/core/discovery.dart';
+import 'package:localfiles/core/file_reader.dart';
 import 'package:localfiles/core/identity.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pairing.dart';
@@ -428,6 +430,32 @@ void main() {
       await copier(client, clash: Clash.replace).copy([entry], pc.path);
       expect(await existing.readAsBytes(), big);
       client.close();
+    });
+
+    test('reads a file in order across drops, for drag and drop', () async {
+      final phone = await pair(server);
+      final direct = PcClient(phone);
+      final entry = await bigEntry(direct);
+      final proxy = await FlakyProxy.start(server.port, 4, 600000);
+      final client = PcClient(phone.at('127.0.0.1', proxy.port));
+      ConnectionRetry connection() => ConnectionRetry(
+        client: () => client,
+        delay: const Duration(milliseconds: 10),
+      );
+      final received = BytesBuilder();
+      await readFile(entry, connection(), received.add);
+      expect(received.takeBytes(), big);
+      expect(proxy.connections, greaterThan(4));
+
+      await bigFile.setLastModified(DateTime(2030));
+      await expectLater(
+        readFile(entry, connection(), received.add),
+        throwsA(isA<FriendlyException>()),
+      );
+      expect(received.length, 0);
+      direct.close();
+      client.close();
+      await proxy.stop();
     });
 
     test('copies empty files', () async {
