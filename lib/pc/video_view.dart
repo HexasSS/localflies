@@ -48,7 +48,7 @@ class VideoView extends StatefulWidget {
 }
 
 class VideoViewState extends State<VideoView> {
-  VideoRelay? _relay;
+  BackgroundVideoRelay? _relay;
   Player? _player;
   VideoController? _controller;
   StreamSubscription<String>? _errors;
@@ -94,11 +94,12 @@ class VideoViewState extends State<VideoView> {
 
   Future<void> _start() async {
     try {
-      final relay = await VideoRelay.start(
-        (offset, etag) => widget.state.ask(
-          (client) =>
-              client.openFile(widget.entry.path, offset: offset, etag: etag),
-        ),
+      final state = widget.state;
+      final relay = await BackgroundVideoRelay.start(
+        state.client!.phone,
+        widget.entry.path,
+        relocate: () async =>
+            await state.relocate() ? state.client?.phone : null,
       );
       if (!mounted) return unawaited(relay.close());
       _relay = relay;
