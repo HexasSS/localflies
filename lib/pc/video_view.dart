@@ -1,0 +1,229 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../core/models.dart';
+import '../core/video_relay.dart';
+import 'pc_state.dart';
+
+/// Plays a video that stays on the phone.
+class VideoView extends StatefulWidget {
+  const VideoView({super.key, required this.state, required this.entry});
+
+  final PcState state;
+  final RemoteEntry entry;
+
+  @override
+  State<VideoView> createState() => _VideoViewState();
+}
+
+class _VideoViewState extends State<VideoView> {
+  VideoRelay? _relay;
+  Player? _player;
+  VideoController? _controller;
+  StreamSubscription<String>? _errors;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  void _stop() {
+    _errors?.cancel();
+    final player = _player;
+    final relay = _relay;
+    _player = null;
+    _relay = null;
+    // The player first, so that it does not see its source vanish.
+    Future(() async {
+      await player?.dispose();
+      await relay?.close();
+    });
+  }
+
+  Future<void> _start() async {
+    try {
+      final relay = await VideoRelay.start(
+        (offset, etag) => widget.state.ask(
+          (client) =>
+              client.openFile(widget.entry.path, offset: offset, etag: etag),
+        ),
+      );
+      if (!mounted) return unawaited(relay.close());
+      _relay = relay;
+      MediaKit.ensureInitialized();
+      final player = _player = Player();
+      _controller = VideoController(player);
+      _errors = player.stream.error.listen((_) {
+        // Also reports small problems while the video plays fine.
+        if (mounted && player.state.duration == Duration.zero) {
+          setState(() => _error = 'This video cannot be played.');
+        }
+      });
+      setState(() {});
+      await player.open(Media('${relay.url}'));
+    } catch (problem) {
+      if (mounted) setState(() => _error = explain(problem));
+    }
+  }
+
+  void _retry() {
+    _stop();
+    setState(() {
+      _controller = null;
+      _error = null;
+    });
+    _start();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error case final error?) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(error, textAlign: TextAlign.center),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: _retry, child: const Text('Try again')),
+          ],
+        ),
+      );
+    }
+    final player = _player;
+    final controller = _controller;
+    if (player == null || controller == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space): player.playOrPause,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Column(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onTap: player.playOrPause,
+                child: Video(controller: controller, controls: NoVideoControls),
+              ),
+            ),
+            // The arrow keys stay with the viewer, to change the video.
+            ExcludeFocus(child: _Controls(player)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Controls extends StatefulWidget {
+  const _Controls(this.player);
+
+  final Player player;
+
+  @override
+  State<_Controls> createState() => _ControlsState();
+}
+
+class _ControlsState extends State<_Controls> {
+  late final List<StreamSubscription<Object>> _changes;
+
+  /// Where the person is dragging to. The video jumps there when they let go,
+  /// so that dragging does not ask the phone for every position on the way.
+  double? _drag;
+  bool _muted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final stream = widget.player.stream;
+    void redraw(Object _) => setState(() {});
+    _changes = [
+      stream.position.listen(redraw),
+      stream.duration.listen(redraw),
+      stream.playing.listen(redraw),
+      stream.buffering.listen(redraw),
+    ];
+  }
+
+  @override
+  void dispose() {
+    for (final change in _changes) {
+      change.cancel();
+    }
+    super.dispose();
+  }
+
+  static String _time(Duration time) {
+    String two(int value) => '$value'.padLeft(2, '0');
+    final minutes = time.inMinutes % 60;
+    final seconds = two(time.inSeconds % 60);
+    return time.inHours > 0
+        ? '${time.inHours}:${two(minutes)}:$seconds'
+        : '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.player.state;
+    final length = state.duration.inMilliseconds.toDouble();
+    final position = (_drag ?? state.position.inMilliseconds.toDouble())
+        .clamp(0, length)
+        .toDouble();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: state.playing ? 'Pause' : 'Play',
+            onPressed: widget.player.playOrPause,
+            icon: Icon(state.playing ? Icons.pause : Icons.play_arrow),
+          ),
+          Text(_time(Duration(milliseconds: position.round()))),
+          Expanded(
+            child: Slider(
+              value: position,
+              max: length,
+              onChanged: length == 0
+                  ? null
+                  : (value) => setState(() => _drag = value),
+              onChangeEnd: (value) async {
+                await widget.player.seek(Duration(milliseconds: value.round()));
+                if (mounted) setState(() => _drag = null);
+              },
+            ),
+          ),
+          Text(_time(state.duration)),
+          const SizedBox(width: 8),
+          SizedBox.square(
+            dimension: 20,
+            child: state.buffering
+                ? const CircularProgressIndicator(strokeWidth: 2)
+                : null,
+          ),
+          IconButton(
+            tooltip: _muted ? 'Sound on' : 'Mute',
+            onPressed: () {
+              setState(() => _muted = !_muted);
+              widget.player.setVolume(_muted ? 0 : 100);
+            },
+            icon: Icon(_muted ? Icons.volume_off : Icons.volume_up),
+          ),
+        ],
+      ),
+    );
+  }
+}

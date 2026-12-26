@@ -38,6 +38,7 @@ class FlakyProxy {
       upstream.listen(
         (data) {
           sent += data.length;
+          proxy.fromTarget += data.length;
           if (cut && sent > proxy.bytesBeforeCut) return end();
           client.add(data);
         },
@@ -52,6 +53,7 @@ class FlakyProxy {
   final int cuts;
   final int bytesBeforeCut;
   int connections = 0;
+  int fromTarget = 0;
   int deadAfter = 1 << 30;
   int get port => _server.port;
   Future<void> stop() => _server.close();

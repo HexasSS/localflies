@@ -6,6 +6,7 @@ import 'albums_view.dart';
 import 'browser.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
+import 'video_view.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June', 'July', //
@@ -516,10 +517,13 @@ class _ViewerState extends State<_Viewer> {
               const SizedBox(width: 8),
             ],
           ),
-          body: Column(
-            children: [
-              Expanded(
-                child: InteractiveViewer(
+          body: entry.isMovie
+              ? VideoView(
+                  key: ValueKey(entry.path),
+                  state: widget.state,
+                  entry: entry,
+                )
+              : InteractiveViewer(
                   maxScale: 6,
                   child: SizedBox.expand(
                     child: Image(
@@ -535,14 +539,6 @@ class _ViewerState extends State<_Viewer> {
                     ),
                   ),
                 ),
-              ),
-              if (entry.isMovie)
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('Copy this video to the computer to play it.'),
-                ),
-            ],
-          ),
         ),
       ),
     );
