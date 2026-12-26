@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'connection_retry.dart';
 import 'copier.dart';
+import 'identity.dart';
 import 'models.dart';
 import 'pc_client.dart';
 import 'phone_changes.dart';
@@ -39,21 +40,21 @@ class Uploader implements RunningCopy {
   void cancel() => _connection.cancel();
 
   Future<CopyProgress> copy(List<String> localPaths, String folder) async {
-    final jobs = <(File, FileStat, String)>[];
+    final jobs = <(File, int, String)>[];
     for (final path in localPaths) {
       await _collect(path, folder, jobs);
     }
     progress
       ..filesTotal = jobs.length
-      ..bytesTotal = jobs.fold(0, (sum, job) => sum + job.$2.size);
+      ..bytesTotal = jobs.fold(0, (sum, job) => sum + job.$2);
     _report();
-    for (final (file, stat, target) in jobs) {
+    for (final (file, size, target) in jobs) {
       _connection.checkCancelled();
       final name = p.basename(file.path);
       progress.current = name;
       final before = progress.bytesDone;
-      await progress.recordFailure(name, () => _copyFile(file, stat, target));
-      progress.bytesDone = before + stat.size;
+      await progress.recordFailure(name, () => _copyFile(file, target));
+      progress.bytesDone = before + size;
       _report();
     }
     return progress;
@@ -62,14 +63,14 @@ class Uploader implements RunningCopy {
   Future<void> _collect(
     String path,
     String folder,
-    List<(File, FileStat, String)> jobs,
+    List<(File, int, String)> jobs,
   ) async {
     _connection.checkCancelled();
     final name = p.basename(path);
     await progress.recordFailure(name, () async {
       final type = await FileSystemEntity.type(path, followLinks: false);
       if (type == FileSystemEntityType.file) {
-        jobs.add((File(path), await File(path).stat(), folder));
+        jobs.add((File(path), await File(path).length(), folder));
       } else if (type == FileSystemEntityType.directory) {
         final children = await Directory(path)
             .list(followLinks: false)
@@ -83,12 +84,21 @@ class Uploader implements RunningCopy {
         for (final child in children) {
           await _collect(child.path, '$folder/$name', jobs);
         }
+      } else {
+        throw FriendlyException(
+          type == FileSystemEntityType.link
+              ? 'Links are not copied.'
+              : 'It no longer exists on this computer.',
+        );
       }
     });
   }
 
-  Future<void> _copyFile(File file, FileStat stat, String folder) async {
+  Future<void> _copyFile(File file, String folder) async {
+    // Read again now, because a long copy may reach this file much later.
+    final stat = await file.stat();
     final target = UploadTarget(
+      id: randomToken(12),
       folder: folder,
       name: p.basename(file.path),
       size: stat.size,
@@ -103,44 +113,75 @@ class Uploader implements RunningCopy {
     while (true) {
       try {
         final created = await _connection.run((client) async {
-          final (offset, isTaken) = await client.uploadStatus(target);
-          if (isTaken && clash == Clash.ask) {
+          final status = await client.uploadStatus(target);
+          // The phone had it all, and only its answer got lost.
+          if (status.finishedPath case final path?) return path;
+          if (status.isTaken && clash == Clash.ask) {
             throw const FriendlyException('The name is taken.', status: 409);
           }
+          final offset = status.offset;
           // Only what reached the phone counts, not what was sent.
           if (offset > arrived) _connection.bytesMoved += offset - arrived;
           arrived = offset;
-          var sent = offset;
           return client.upload(
             target,
             offset,
             clash,
-            file.openRead(offset, target.size).map((chunk) {
-              _connection.checkCancelled();
-              sent += chunk.length;
-              progress.bytesDone = start + sent;
-              _report();
-              return chunk;
-            }),
+            _content(file, target, offset, start),
           );
         });
         _written.add(created.toLowerCase());
         progress.filesDone++;
         return;
-      } on CopyCancelled {
-        await _discard(target);
-        rethrow;
+      } on ConnectionLostException {
+        rethrow; // What arrived stays, so that the copy can continue.
       } on FriendlyException catch (error) {
-        if (error.status != 409) rethrow;
-        clash = await onClash(remotePath);
-        if (clash == Clash.skip || clash == Clash.ask) {
-          if (arrived > 0) await _discard(target);
+        if (error.status == 409) {
+          clash = await onClash(remotePath);
+          if (clash == Clash.replace || clash == Clash.keepBoth) continue;
           progress.skipped++;
           progress.filesDone++;
+          await _discard(target);
           return;
         }
+        await _discard(target);
+        rethrow;
+      } catch (_) {
+        await _discard(target);
+        rethrow;
       }
     }
+  }
+
+  /// The rest of a file. Fails before the last piece if the file is no longer
+  /// the one that was announced, so the phone never completes a mixed file.
+  Stream<List<int>> _content(
+    File file,
+    UploadTarget target,
+    int offset,
+    int start,
+  ) async* {
+    const changed = FriendlyException(
+      'The file changed while it was being copied. Copy it again.',
+    );
+    Future<void> check() async {
+      final now = await file.stat();
+      if (now.size != target.size || now.modified != target.modified) {
+        throw changed;
+      }
+    }
+
+    await check();
+    var sent = offset;
+    await for (final chunk in file.openRead(offset, target.size)) {
+      _connection.checkCancelled();
+      sent += chunk.length;
+      if (sent >= target.size) await check();
+      yield chunk;
+      progress.bytesDone = start + sent;
+      _report();
+    }
+    if (sent != target.size) throw changed;
   }
 
   /// Nobody will continue this file, so it must not take up space on the phone.

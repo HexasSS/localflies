@@ -12,8 +12,8 @@ and does not exchange files with LocalSend.
 | Step | What | State |
 | --- | --- | --- |
 | 1 | [Specification](docs/spec.md) | Done |
-| 2 | Pair, browse photos and folders, copy to the PC | Being tested |
-| 3 | Copy to the phone, new folder, move, rename, delete and restore | Not started |
+| 2 | Pair, browse photos and folders, copy to the PC | Done |
+| 3 | Copy to the phone, new folder, move, rename, delete and restore | Phone side done, screens next |
 | 4 | Testing on a real phone and PC, installer | Not started |
 
 ## Use it

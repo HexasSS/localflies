@@ -5,8 +5,8 @@ organize them there, with no cable or cloud.
 
 | Area | In the first version | Later |
 | --- | --- | --- |
-| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview | Video streaming, search |
-| Copy | Phone to PC and PC to phone, several files at once | Automatic backup |
+| View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview | Video streaming, search by name, type, size and date |
+| Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
 | Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
@@ -15,9 +15,15 @@ organize them there, with no cable or cloud.
 
 1. **Read-only browsing.** Pair, browse folders and photos, copy to the PC. Done
    when a phone photo opens on the PC.
-2. **Organizing.** Copy to the phone, new folder, move, rename, delete, restore.
+2. **Organizing.** Copy to the phone, new folder, move, rename, delete, restore,
+   drag and drop.
 3. **Real-device testing.** Large folders, dropped Wi-Fi, locked phone, then an
    APK and a Windows installer.
+
+After these, as separate work: copy to the PC and then remove from the phone once
+the copy is proven identical, automatic photo backup, playing videos without
+copying them, and search by name, type, size and date. Drag and drop between the
+phone and Windows folders is part of step 2.
 
 ## Roles
 
