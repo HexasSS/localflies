@@ -57,13 +57,6 @@ class _StorageViewState extends State<StorageView> {
     _refresh((client) => client.storageStatus());
   }
 
-  /// Something was moved, renamed or deleted, here or in another tab.
-  Future<void> _reload() async {
-    if (_status?.finished == null) return;
-    await _refresh((client) => client.storageStatus());
-    if (mounted && _error == null) await _load();
-  }
-
   @override
   void dispose() {
     widget.state.changes.removeListener(_reload);
