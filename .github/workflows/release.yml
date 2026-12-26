@@ -34,10 +34,29 @@ jobs:
           gh run download "$BUILD" --name localflies-windows --dir localflies
           mv android/app-release.apk "localflies-$VERSION.apk"
           zip -qr "localflies-$VERSION-windows.zip" localflies
+      - name: Check whether the phone app installs over the last release
+        run: |
+          set -o pipefail
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          key_of() {
+            "$apksigner" verify --print-certs "$1" > signer.txt || return
+            grep -o 'certificate SHA-256 digest: .*' signer.txt | sort -u
+          }
+          new=$(key_of "localflies-$VERSION.apk")
+          # Android accepts an update only from the key that signed the installed app.
+          old=
+          if gh release download --pattern '*.apk' --output previous.apk; then
+            old=$(key_of previous.apk)
+          fi
+          if [ "$new" = "$old" ]; then
+            echo "INSTALL=Tap the .apk file. It installs over the last version." >> "$GITHUB_ENV"
+          else
+            echo "INSTALL=Uninstall the old version first, then tap the .apk file and pair again." >> "$GITHUB_ENV"
+          fi
       - name: Publish
         run: |
           gh release create "v$VERSION" \
             "localflies-$VERSION.apk" "localflies-$VERSION-windows.zip" \
             --target "$(jq -r .headSha run.json)" \
             --title "localflies $VERSION" \
-            --notes "Phone: tap the .apk file. PC: download the -windows.zip file, extract it, and run localflies.exe."
+            --notes "Phone: $INSTALL PC: download the -windows.zip file, extract it, and run localflies.exe."

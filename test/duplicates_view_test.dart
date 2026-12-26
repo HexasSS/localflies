@@ -7,6 +7,7 @@ import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
 import 'package:localfiles/core/storage_scan.dart';
 import 'package:localfiles/core/store.dart';
+import 'package:localfiles/pc/clean_options.dart';
 import 'package:localfiles/pc/duplicates_view.dart';
 import 'package:localfiles/pc/pc_state.dart';
 import 'package:localfiles/pc/phone_scan.dart';
@@ -88,7 +89,11 @@ void main() {
 
   setUp(() => phone = _Phone());
 
-  Future<void> showSearching(WidgetTester tester) async {
+  Future<void> showSearching(
+    WidgetTester tester, {
+    CleanOrder order = CleanOrder.largest,
+    bool thumbnails = false,
+  }) async {
     addTearDown(phone.close);
     state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = phone;
@@ -97,7 +102,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: DuplicatesView(state: state, scan: scan),
+          body: DuplicatesView(
+            state: state,
+            scan: scan,
+            order: order,
+            thumbnails: thumbnails,
+          ),
         ),
       ),
     );
@@ -222,5 +232,36 @@ void main() {
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
     expect(find.byType(Checkbox), findsNWidgets(3));
+  });
+
+  testWidgets('one of each stays among thumbnails too', (tester) async {
+    await showSearching(tester, thumbnails: true);
+    await tester.pumpAndSettle();
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.text('Stays, A'), findsOneWidget);
+    expect(
+      [for (var i = 0; i < 3; i++) at(tester, i).value],
+      [
+        false, true, true, //
+      ],
+    );
+    expect(at(tester, 0).onChanged, isNull);
+    // A tap on the file itself does not select the last one either.
+    await tester.tap(find.text('1.bin'));
+    await tester.pumpAndSettle();
+    expect(at(tester, 0).value, isFalse);
+  });
+
+  test('groups are sorted by the space that they can free', () {
+    RemoteEntry file(String path, int size) => RemoteEntry(
+      path: path,
+      isFolder: false,
+      size: size,
+      modified: DateTime(2025),
+    );
+    final many = [for (var i = 0; i < 4; i++) file('S/$i.bin', 10)];
+    final two = [file('S/x.bin', 20), file('S/y.bin', 20)];
+    expect(CleanOrder.largest.sortGroups([two, many]), [many, two]);
+    expect(CleanOrder.smallest.sortGroups([many, two]), [two, many]);
   });
 }

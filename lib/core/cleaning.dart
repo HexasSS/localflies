@@ -7,13 +7,14 @@ enum CleanGroup { large, screenshots, downloads, installers, whatsapp }
 
 /// What counts as large and as old.
 class CleanFilter {
-  const CleanFilter({this.megabytes = 100, this.days = 30});
+  const CleanFilter({this.megabytes = 100, this.days = 30, this.otherDays = 0});
 
   factory CleanFilter.fromQuery(Map<String, String> query) => CleanFilter(
     // Smaller files are not kept by the scan.
     megabytes: int.parse(query['megabytes'] ?? '100')
         .clamp(smallestMegabytes, 1 << 20),
     days: int.parse(query['days'] ?? '30').clamp(0, 36500),
+    otherDays: int.parse(query['otherDays'] ?? '0').clamp(0, 36500),
   );
 
   static const smallestMegabytes = 50;
@@ -24,15 +25,36 @@ class CleanFilter {
   /// Screenshots and downloads have not changed for this long.
   final int days;
 
-  bool matches(CleanGroup group, RemoteEntry file, DateTime now) =>
-      switch (group) {
-        CleanGroup.large => file.size >= megabytes * 1000000,
-        CleanGroup.screenshots || CleanGroup.downloads =>
-          file.modified?.isBefore(now.subtract(Duration(days: days))) ?? false,
-        CleanGroup.installers || CleanGroup.whatsapp => true,
-      };
+  /// The same for the other groups. Zero takes any age.
+  final int otherDays;
 
-  Map<String, String> toQuery() => {'megabytes': '$megabytes', 'days': '$days'};
+  /// Whether the usual age of [group] is [days] and not [otherDays].
+  static bool _isForOld(CleanGroup group) =>
+      group == CleanGroup.screenshots || group == CleanGroup.downloads;
+
+  int daysOf(CleanGroup group) => _isForOld(group) ? days : otherDays;
+
+  /// The same filter with another age for [group] and those like it.
+  CleanFilter withDays(CleanGroup group, int days) => CleanFilter(
+    megabytes: megabytes,
+    days: _isForOld(group) ? days : this.days,
+    otherDays: _isForOld(group) ? otherDays : days,
+  );
+
+  bool matches(CleanGroup group, RemoteEntry file, DateTime now) {
+    if (group == CleanGroup.large && file.size < megabytes * 1000000) {
+      return false;
+    }
+    final days = daysOf(group);
+    if (days == 0 && !_isForOld(group)) return true;
+    return file.modified?.isBefore(now.subtract(Duration(days: days))) ?? false;
+  }
+
+  Map<String, String> toQuery() => {
+    'megabytes': '$megabytes',
+    'days': '$days',
+    'otherDays': '$otherDays',
+  };
 }
 
 /// The files of one group. [files] holds the largest of them, [total] counts

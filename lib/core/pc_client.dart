@@ -548,6 +548,16 @@ class PcClient {
   Future<List<RemoteEntry>> _entries(String route, Map<String, String> query) =>
       _list('GET', route, 'entries', RemoteEntry.fromJson, query: query);
 
+  Future<FileDetails> details(String path) async {
+    final json = await _client.json(
+      'GET',
+      '/v1/details',
+      query: {'path': path},
+      headers: _auth,
+    );
+    return FileDetails.fromJson(json['details'] as Map<String, dynamic>);
+  }
+
   Future<Uint8List> thumbnail(String path, int size) async {
     final response = await _client.send(
       'GET',
@@ -624,14 +634,26 @@ class PcClient {
     CleanGroup group,
     CleanFilter filter, [
     FileKind? kind,
-  ]) async => CleanList.fromJson(
-    await _client.json(
-      'GET',
-      '/v1/storage/clean/files',
-      query: {'group': group.name, 'kind': ?kind?.name, ...filter.toQuery()},
-      headers: _auth,
-    ),
-  );
+  ]) async {
+    final list = CleanList.fromJson(
+      await _client.json(
+        'GET',
+        '/v1/storage/clean/files',
+        query: {'group': group.name, 'kind': ?kind?.name, ...filter.toQuery()},
+        headers: _auth,
+      ),
+    );
+    // An older phone app does not know every age, and would offer new files as
+    // old ones. A day more, because the clocks may differ.
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    if (filter.otherDays > 0 &&
+        list.files.any((file) => !filter.matches(group, file, tomorrow))) {
+      throw const FriendlyException(
+        'Update the app on the phone to choose an age here.',
+      );
+    }
+    return list;
+  }
 
   Future<List<RemoteEntry>> largestFiles([FileKind? kind]) =>
       _entries('/v1/storage/largest', {if (kind != null) 'kind': kind.name});

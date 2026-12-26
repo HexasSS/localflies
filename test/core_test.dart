@@ -232,6 +232,7 @@ void main() {
       await expectLater(client.list(''), refusedWith(401));
       await expectLater(client.media(const MediaFilter()), refusedWith(401));
       await expectLater(client.thumbnail('x', 100), refusedWith(401));
+      await expectLater(client.details('x'), refusedWith(401));
       await expectLater(client.openFile('x'), refusedWith(401));
       client.close();
     });

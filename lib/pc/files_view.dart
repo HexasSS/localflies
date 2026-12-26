@@ -5,6 +5,7 @@ import '../core/models.dart';
 import 'actions.dart';
 import 'browser.dart';
 import 'drag_drop.dart';
+import 'entry_tile.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
 import 'thumbnail.dart';
@@ -189,81 +190,14 @@ class _FilesViewState extends State<FilesView> {
   }
 
   /// One item among the thumbnails.
-  Widget _thumbnail(RemoteEntry entry) {
-    final colors = Theme.of(context).colorScheme;
-    final selected = widget.selection.contains(entry);
-    return Material(
-      key: ValueKey(entry.path),
-      color: selected ? colors.secondaryContainer : Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: InkWell(
-              onTap: () => _tap(entry),
-              child: Padding(
-                padding: const EdgeInsets.all(6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: _preview(entry)),
-                    const SizedBox(height: 4),
-                    Tooltip(
-                      message: entry.name,
-                      child: Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (_path.isNotEmpty)
-            Positioned(
-              top: 8,
-              left: 8,
-              // A background, so that it shows on any picture.
-              child: ColoredBox(
-                color: colors.surface.withValues(alpha: 0.7),
-                child: _checkbox(entry),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _preview(RemoteEntry entry) {
-    if (!entry.isPicture && !entry.isMovie) {
-      return Icon(
-        entry.isFolder ? Icons.folder : Icons.insert_drive_file_outlined,
-        size: 64,
-      );
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Thumbnail(state: widget.state, entry: entry),
-          if (entry.isMovie)
-            const Center(
-              child: Icon(
-                Icons.play_circle,
-                color: Colors.white,
-                size: 36,
-                shadows: [Shadow(blurRadius: 6)],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+  Widget _thumbnail(RemoteEntry entry) => EntryTile(
+    key: ValueKey(entry.path),
+    state: widget.state,
+    entry: entry,
+    isSelected: widget.selection.contains(entry),
+    onTap: () => _tap(entry),
+    checkbox: _path.isEmpty ? null : _checkbox(entry),
+  );
 
   Widget _checkbox(RemoteEntry entry) => Checkbox(
     semanticLabel: 'Select ${entry.name}',

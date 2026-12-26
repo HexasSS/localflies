@@ -39,6 +39,12 @@ flutter build windows    # the PC app (only on Windows)
 GitHub also builds both apps on every push. To publish them, run the **Release**
 workflow in the **Actions** tab. Downloads are on the **Releases** page.
 
+The phone installs an update over the old version only when the same key signed
+both. That key is in the repository secrets `ANDROID_KEYSTORE_BASE64` and
+`ANDROID_KEYSTORE_PASSWORD`. `tool/make_signing_key.ps1` makes it and helps to
+store it. Keep a private copy: without the key, every phone has to uninstall and
+pair again. Never commit it.
+
 To try the PC app without a phone, share a folder on the same computer:
 
 ```

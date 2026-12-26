@@ -85,6 +85,67 @@ class RemoteEntry {
   };
 }
 
+/// What a photo or video says about itself. Anything it does not say is null.
+class FileDetails {
+  const FileDetails({
+    this.width,
+    this.height,
+    this.duration,
+    this.taken,
+    this.camera,
+    this.aperture,
+    this.exposure,
+    this.iso,
+    this.focalLength,
+    this.latitude,
+    this.longitude,
+  });
+
+  factory FileDetails.fromJson(Map<String, dynamic> json) => FileDetails(
+    width: json['width'] as int?,
+    height: json['height'] as int?,
+    duration: switch (json['duration']) {
+      final int milliseconds => Duration(milliseconds: milliseconds),
+      _ => null,
+    },
+    taken: switch (json['taken']) {
+      final int time => DateTime.fromMillisecondsSinceEpoch(time),
+      // The camera's own clock, with no time zone. Read as UTC, so that no
+      // zone of this computer shifts what it says.
+      final String clock => DateTime.tryParse('${clock}Z'),
+      _ => null,
+    },
+    camera: json['camera'] as String?,
+    aperture: (json['aperture'] as num?)?.toDouble(),
+    exposure: (json['exposure'] as num?)?.toDouble(),
+    iso: json['iso'] as int?,
+    focalLength: (json['focalLength'] as num?)?.toDouble(),
+    latitude: (json['latitude'] as num?)?.toDouble(),
+    longitude: (json['longitude'] as num?)?.toDouble(),
+  );
+
+  /// In pixels, the way the file is shown, so after turning it upright.
+  final int? width;
+  final int? height;
+  final Duration? duration;
+
+  /// For a photo the camera's clock, to be shown as it is.
+  final DateTime? taken;
+  final String? camera;
+
+  /// The f-number.
+  final double? aperture;
+
+  /// In seconds.
+  final double? exposure;
+  final int? iso;
+
+  /// In millimetres.
+  final double? focalLength;
+  final double? latitude;
+  final double? longitude;
+}
+
 enum MediaKind { all, photos, videos }
 
 /// Which photos and videos to show, and in which order.

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,9 +7,12 @@ import 'actions.dart';
 import 'albums_view.dart';
 import 'browser.dart';
 import 'drag_drop.dart';
+import 'details_panel.dart';
+import 'entry_tile.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
 import 'video_view.dart';
+import 'zoom.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June', 'July', //
@@ -488,8 +492,9 @@ Future<void> showViewer(
   PcState state,
   Selection selection,
   List<RemoteEntry> entries,
-  int index,
-) => Navigator.push(
+  int index, {
+  ValueListenable<Set<String>>? backedUp,
+}) => Navigator.push(
   context,
   MaterialPageRoute<void>(
     builder: (_) => _Viewer(
@@ -497,6 +502,7 @@ Future<void> showViewer(
       selection: selection,
       entries: entries,
       start: index,
+      backedUp: backedUp,
     ),
   ),
 );
@@ -507,6 +513,7 @@ class _Viewer extends StatefulWidget {
     required this.selection,
     required this.entries,
     required this.start,
+    this.backedUp,
   });
 
   final PcState state;
@@ -516,6 +523,10 @@ class _Viewer extends StatefulWidget {
   final List<RemoteEntry> entries;
   final int start;
 
+  /// The paths of files that are in the photo backup. It can change while a
+  /// file is open. Null where the page below does not tell.
+  final ValueListenable<Set<String>>? backedUp;
+
   @override
   State<_Viewer> createState() => _ViewerState();
 }
@@ -523,6 +534,15 @@ class _Viewer extends StatefulWidget {
 class _ViewerState extends State<_Viewer> {
   late final _entries = [...widget.entries];
   late int _index = widget.start;
+
+  /// The zoom of the open file. Every file opens showing all of it.
+  var _zoom = ZoomController();
+  String? _zoomed;
+
+  /// Whether the details of the open file show beside it.
+  bool _details = false;
+
+  void _toggleDetails() => setState(() => _details = !_details);
 
   void _move(int step) =>
       setState(() => _index = (_index + step).clamp(0, _entries.length - 1));
@@ -590,18 +610,60 @@ class _ViewerState extends State<_Viewer> {
   @override
   Widget build(BuildContext context) {
     final entry = _entries[_index];
+    if (_zoomed != entry.path) {
+      _zoomed = entry.path;
+      _zoom = ZoomController();
+    }
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () => _move(1),
+        const SingleActivator(LogicalKeyboardKey.delete): () {
+          if (widget.state.copier == null) _trash();
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             Navigator.pop(context),
+        // Here, so that it still works after a click in the details.
+        const SingleActivator(LogicalKeyboardKey.space): () {
+          if (GlobalObjectKey(_zoom).currentState case final VideoViewState v) {
+            v.playOrPause();
+          }
+        },
+        const CharacterActivator('+'): () => _zoom.zoomIn(),
+        const CharacterActivator('='): () => _zoom.zoomIn(),
+        const CharacterActivator('-'): () => _zoom.zoomOut(),
+        const CharacterActivator('0'): () => _zoom.reset(),
+        const CharacterActivator('i'): _toggleDetails,
       },
       child: Focus(
         autofocus: true,
         child: Scaffold(
           appBar: AppBar(
-            title: Text(entry.name),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(entry.name),
+                Row(
+                  children: [
+                    Text(
+                      '${_index + 1} of ${_entries.length}, '
+                      '${formatSize(entry.size)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    if (widget.backedUp case final backedUp?)
+                      ValueListenableBuilder(
+                        valueListenable: backedUp,
+                        builder: (_, paths, _) => paths.contains(entry.path)
+                            ? const Padding(
+                                padding: EdgeInsets.only(left: 12),
+                                child: BackedUpMark(),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+              ],
+            ),
             actions: [
               // Without focus, so that Space stays with the video.
               ExcludeFocus(
@@ -609,6 +671,14 @@ class _ViewerState extends State<_Viewer> {
                   listenable: widget.state,
                   builder: (_, _) =>
                       Row(mainAxisSize: MainAxisSize.min, children: _actions()),
+                ),
+              ),
+              ExcludeFocus(
+                child: IconButton(
+                  tooltip: _details ? 'Hide details' : 'Show details',
+                  isSelected: _details,
+                  onPressed: _toggleDetails,
+                  icon: const Icon(Icons.info_outline),
                 ),
               ),
               const SizedBox(height: 24, child: VerticalDivider(width: 24)),
@@ -635,30 +705,104 @@ class _ViewerState extends State<_Viewer> {
               null => const SizedBox.shrink(),
             },
           ),
-          body: entry.isMovie
-              ? VideoView(
-                  key: ValueKey(entry.path),
-                  state: widget.state,
-                  entry: entry,
-                )
-              : InteractiveViewer(
-                  maxScale: 6,
-                  child: SizedBox.expand(
-                    child: Image(
-                      key: ValueKey(entry.path),
-                      image: PhoneImage(widget.state, entry, 2048),
-                      fit: BoxFit.contain,
-                      frameBuilder: (_, child, frame, _) => frame == null
-                          ? const Center(child: CircularProgressIndicator())
-                          : child,
-                      errorBuilder: (_, _, _) => const Center(
-                        child: Text('This file has no preview.'),
+          body: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: entry.isMovie
+                    ? VideoView(
+                        // New for every file, as the zoom is.
+                        key: GlobalObjectKey(_zoom),
+                        state: widget.state,
+                        entry: entry,
+                        zoom: _zoom,
+                      )
+                    : ZoomArea(
+                        // A pinch must not carry on to the next photo.
+                        key: ValueKey(entry.path),
+                        zoom: _zoom,
+                        doubleClick: true,
+                        child: _Picture(
+                          key: ValueKey(entry.path),
+                          state: widget.state,
+                          entry: entry,
+                          zoom: _zoom,
+                        ),
                       ),
-                    ),
+              ),
+              if (_details)
+                SizedBox(
+                  width: 300,
+                  child: DetailsPanel(
+                    key: ValueKey('${entry.path} ${entry.version}'),
+                    state: widget.state,
+                    entry: entry,
                   ),
                 ),
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+/// The open photo. Once zoomed into, a sharper preview is laid over the first.
+class _Picture extends StatefulWidget {
+  const _Picture({
+    super.key,
+    required this.state,
+    required this.entry,
+    required this.zoom,
+  });
+
+  final PcState state;
+  final RemoteEntry entry;
+  final ZoomController zoom;
+
+  @override
+  State<_Picture> createState() => _PictureState();
+}
+
+class _PictureState extends State<_Picture> {
+  bool _sharp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.zoom.addListener(_zoomed);
+  }
+
+  @override
+  void dispose() {
+    widget.zoom.removeListener(_zoomed);
+    super.dispose();
+  }
+
+  void _zoomed() {
+    if (!_sharp && widget.zoom.scale > 1) setState(() => _sharp = true);
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      Image(
+        image: PhoneImage(widget.state, widget.entry, 2048),
+        fit: BoxFit.contain,
+        frameBuilder: (_, child, frame, _) => frame == null
+            ? const Center(child: CircularProgressIndicator())
+            : child,
+        errorBuilder: (_, _, _) =>
+            const Center(child: Text('This file has no preview.')),
+      ),
+      if (_sharp)
+        Image(
+          image: PhoneImage(widget.state, widget.entry, 4096),
+          fit: BoxFit.contain,
+          // The first preview stays if this one cannot be had.
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        ),
+    ],
+  );
 }

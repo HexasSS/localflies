@@ -16,6 +16,18 @@ are loaded. An open photo or video can be copied to the PC, moved, renamed and
 deleted, with the same questions as in the lists. After a move or delete the next
 one opens, and after the last one the viewer closes.
 
+An open photo or video zooms up to six times with the mouse wheel, a pinch on a
+touchpad, the buttons in the corner or the + and - keys, and a drag moves around
+in it. 0 shows all of it again, as does every newly opened file. A double click
+zooms a photo in and out. A zoomed photo is loaded again, sharper, at up to 4096
+pixels on its long edge. A video keeps playing while zoomed, and a click still
+plays and pauses it.
+
+The information button, or the I key, shows the open file's details beside it:
+name, folder, size and date of last change, and what the file says about itself,
+such as its pixel dimensions, length, date taken, camera, exposure and place.
+The phone reads these from the file only when they are asked for.
+
 ## Build order
 
 1. **Read-only browsing.** Pair, browse folders and photos, copy to the PC. Done
@@ -93,8 +105,9 @@ address. Answers to that question are not trusted.
 1. The last scan also groups files that are worth a look: large files, old
    screenshots and screen recordings, old files in the Download folder, app
    installers, and WhatsApp media. Large means 100 MB and old means 30 days,
-   and the person can change both. A file can be in several groups, so the
-   groups are never added up.
+   and the person can change both. The other groups can be narrowed to old files
+   too, and all but the installers to one type of file. A file can be in several
+   groups, so the groups are never added up.
 2. Nothing is selected in advance, and there is no button that cleans
    everything. The person selects files and deletes them as in any other list,
    so they go to the trash and can be restored.
@@ -105,15 +118,34 @@ address. Answers to that question are not trusted.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
+6. Every group, duplicates included, can be sorted by size, date or name, and
+   shown as a list or as thumbnails. The largest come first, and screenshots
+   show as thumbnails, until the person chooses otherwise. Neither choice
+   changes what is selected.
+7. A photo or video opens large from the list. There it can be deleted, also with
+   the Delete key, and the next one opens. It says how many there are and how
+   large this one is.
+8. A file is marked as backed up only if the photo backup copied this version of
+   it from this path on this phone, and the backup folder has a file with its
+   name, size and date at that moment. This is checked when the list loads, when
+   a backup ends and when the person returns to the window, also for a file that is
+   open. During the check nothing is marked. The content is not
+   compared, and other copies on the PC are not marked.
 
 ## Photo backup
 
 1. The person chooses a folder on the PC, and either all photos and videos or
    only new ones. New is everything that was not on the phone at that moment,
    whatever its date. It can be turned off at any time.
+   The person also chooses the phone folders: all, also ones that are new later,
+   or only some. Changing this removes nothing from the backup. A folder that is
+   chosen later brings its photos too, with "only new" those that came after the
+   backup was set up. When a full look finds nothing in a chosen folder, the
+   page names it, because it may have been renamed or moved.
 2. The PC does the work: it looks for new photos every two minutes. That needs
    the PC app open, sharing on, and the same network. The Backup page says so,
-   and says what it is waiting for. Usually it looks at the newest photos only,
+   and says what it is waiting for. Usually it looks at the newest photos of the
+   chosen folders only,
    and at all of them when it starts, every six hours, and after a problem.
 3. It only copies. It never changes the phone, and never replaces or deletes a
    finished file on the PC. A taken name gets a number.
