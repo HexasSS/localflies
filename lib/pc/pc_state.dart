@@ -11,6 +11,7 @@ import '../core/pc_client.dart';
 import '../core/store.dart';
 import '../core/uploader.dart';
 import 'backup_state.dart';
+import 'windows_settings.dart';
 
 /// Words for the person, whatever went wrong.
 String explain(Object error) => switch (error) {
@@ -25,10 +26,13 @@ String explain(Object error) => switch (error) {
 
 /// The paired phone and the copy that is running.
 class PcState extends ChangeNotifier {
-  PcState(this._store, {this.findPort = discoveryPort});
+  PcState(this._store, {this.findPort = discoveryPort, this.windows});
 
   final JsonStore _store;
   final int findPort;
+
+  /// Null on anything but Windows.
+  final WindowsSettings? windows;
   PcClient? client;
   RunningCopy? copier;
   late final backup = BackupState(this, _store.beside('backup.json'));
@@ -128,7 +132,7 @@ class PcState extends ChangeNotifier {
       phoneId: client!.phone.fingerprint,
       client: () => client,
       reconnect: relocate,
-      onClash: onClash,
+      onClash: _inView(onClash),
       onProgress: _onProgress,
     );
     return _run(copier, () => copier.copy(items, folder));
@@ -146,7 +150,7 @@ class PcState extends ChangeNotifier {
       phoneId: client!.phone.fingerprint,
       client: () => client,
       reconnect: relocate,
-      onClash: onClash,
+      onClash: _inView(onClash),
       verify: true,
       onProgress: _onProgress,
     );
@@ -175,7 +179,7 @@ class PcState extends ChangeNotifier {
     final uploader = Uploader(
       client: () => client,
       reconnect: relocate,
-      onClash: onClash,
+      onClash: _inView(onClash),
       onProgress: _onProgress,
     );
     return _run(
@@ -184,6 +188,15 @@ class PcState extends ChangeNotifier {
           uploader.copy(localPaths, folder).whenComplete(() => changes.value++),
     );
   }
+
+  /// A question must be seen: an unanswered one holds up the copy, and with it
+  /// the backup.
+  Future<Clash> Function(String) _inView(
+    Future<Clash> Function(String) onClash,
+  ) => (path) async {
+    await windows?.show();
+    return onClash(path);
+  };
 
   final _sinceProgress = Stopwatch()..start();
   Object? _lastStep;

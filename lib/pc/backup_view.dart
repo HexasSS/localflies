@@ -8,12 +8,14 @@ import 'backup_state.dart';
 import 'browser.dart';
 import 'dialogs.dart';
 import 'pc_state.dart';
+import 'windows_settings.dart';
 
 /// Turns the automatic photo backup on and off, and says how it is going.
 class BackupView extends StatelessWidget {
-  const BackupView({super.key, required this.backup});
+  const BackupView({super.key, required this.backup, this.windows});
 
   final BackupState backup;
+  final WindowsSettings? windows;
 
   /// Asks for the folder and for which photos. Nothing changes until all is
   /// answered.
@@ -140,6 +142,8 @@ class BackupView extends StatelessWidget {
                       ),
                     ),
                   if (backup.isOn) _Status(backup: backup),
+                  if (windows case final windows?)
+                    _Background(windows: windows),
                   const SizedBox(height: 24),
                   Text(
                     'When it runs',
@@ -147,8 +151,8 @@ class BackupView extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   const _Point(
-                    'This app must be open on the computer. It can be '
-                    'minimized. While the app is closed or the computer '
+                    'This app must be running on the computer. It can be '
+                    'minimized. After you quit it, and while the computer '
                     'sleeps, nothing is copied.',
                   ),
                   const _Point(
@@ -170,6 +174,62 @@ class BackupView extends StatelessWidget {
         ],
       );
     },
+  );
+}
+
+/// The two choices that let the backup run without anyone opening the app.
+class _Background extends StatelessWidget {
+  const _Background({required this.windows});
+
+  final WindowsSettings windows;
+
+  Future<void> _try(BuildContext context, Future<void> Function() work) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await work();
+    } on Exception {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Windows did not save the setting.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: windows,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 24),
+        Text(
+          'In the background',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Start with Windows'),
+          subtitle: Text(
+            windows.isBlocked && windows.startWithWindows
+                ? 'Windows has this turned off under Startup apps. Switch it '
+                      'off and on here to allow it again.'
+                : 'Opens by itself when you sign in.',
+          ),
+          value: windows.startWithWindows,
+          onChanged: (on) =>
+              _try(context, () => windows.setStartWithWindows(on)),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Keep running near the clock'),
+          subtitle: const Text(
+            'Closing the window only hides it. Click the icon near the clock '
+            'to open it, or right-click it to quit.',
+          ),
+          value: windows.keepInTray,
+          onChanged: (on) => _try(context, () => windows.setKeepInTray(on)),
+        ),
+      ],
+    ),
   );
 }
 

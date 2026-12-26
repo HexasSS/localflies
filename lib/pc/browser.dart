@@ -161,7 +161,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 scan: _scan,
                 onOpenTrash: () => _open(_trashTab),
               ),
-              BackupView(backup: state.backup),
+              BackupView(backup: state.backup, windows: state.windows),
               // Built when opened, so that it is never out of date.
               if (_tab == _trashTab)
                 TrashView(state: state)

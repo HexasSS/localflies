@@ -8,6 +8,7 @@ import 'core/store.dart';
 import 'pc/pc_app.dart';
 import 'pc/pc_state.dart';
 import 'pc/video_view.dart';
+import 'pc/windows_settings.dart';
 import 'phone/phone_app.dart';
 import 'phone/phone_state.dart';
 
@@ -22,7 +23,11 @@ Future<void> main() async {
   } else {
     // Early, so that it is usually done before the first video.
     unawaited(loadVideoLibrary());
-    final state = PcState(JsonStore(folder, 'pc.json'));
+    final windows = Platform.isWindows
+        ? WindowsSettings(JsonStore(folder, 'windows.json'))
+        : null;
+    await windows?.load();
+    final state = PcState(JsonStore(folder, 'pc.json'), windows: windows);
     await state.load();
     home = PcHome(state: state);
   }

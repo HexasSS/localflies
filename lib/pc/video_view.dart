@@ -61,13 +61,20 @@ class VideoViewState extends State<VideoView> {
   @override
   void initState() {
     super.initState();
+    widget.state.windows?.hidden.addListener(_pause);
     _start();
   }
 
   @override
   void dispose() {
+    widget.state.windows?.hidden.removeListener(_pause);
     _stop();
     super.dispose();
+  }
+
+  /// The window went to the icon near the clock. Sound must not go on there.
+  void _pause() {
+    if (widget.state.windows?.hidden.value ?? false) _player?.pause();
   }
 
   void _stop() {
@@ -111,7 +118,9 @@ class VideoViewState extends State<VideoView> {
         });
       });
       setState(() {});
-      await player.open(Media('${relay.url}'));
+      // The window may have been closed while this was loading.
+      final hidden = widget.state.windows?.hidden.value ?? false;
+      await player.open(Media('${relay.url}'), play: !hidden);
     } catch (problem) {
       if (mounted) setState(() => _error = explain(problem));
     }

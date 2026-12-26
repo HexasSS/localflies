@@ -18,6 +18,8 @@ The behaviour is defined in docs/spec.md. Update it when behaviour changes.
 - `lib/phone/` and `lib/pc/` screens and state
 - `android/app/src/main/kotlin/` what Dart cannot do: photo index, previews,
   background service
+- `windows/runner/background.cpp` starting with Windows, the icon near the clock
+  and running only once. CI tries it with `tool/check_windows_background.ps1`
 
 ## Rules
 

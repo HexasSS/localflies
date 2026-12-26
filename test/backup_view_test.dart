@@ -73,7 +73,7 @@ void main() {
     tester,
   ) async {
     await open(tester, BackupStatus.off);
-    expect(find.textContaining('This app must be open'), findsOneWidget);
+    expect(find.textContaining('This app must be running'), findsOneWidget);
     expect(find.textContaining('Sharing must be on'), findsOneWidget);
     expect(find.text('Back up now'), findsNothing);
     await tester.tap(find.byType(Switch));
