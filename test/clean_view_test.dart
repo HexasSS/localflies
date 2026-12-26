@@ -29,6 +29,7 @@ class _Phone extends PcClient {
   var isOld = false;
   var forgotScan = false;
   var cannotClean = false;
+  var trashFails = false;
   final asked = <String>[];
   final files = {
     CleanGroup.large: [
@@ -75,7 +76,11 @@ class _Phone extends PcClient {
   }
 
   @override
-  Future<CleanList> cleanFiles(CleanGroup group, CleanFilter filter) async {
+  Future<CleanList> cleanFiles(
+    CleanGroup group,
+    CleanFilter filter, [
+    FileKind? kind,
+  ]) async {
     asked.add('${group.name} ${filter.megabytes} ${filter.days}');
     final found = files[group] ?? [];
     return CleanList(found, FolderTotal(files: found.length));
@@ -83,6 +88,7 @@ class _Phone extends PcClient {
 
   @override
   Future<List<TrashedItem>> listTrash() async => [
+    if (trashFails) throw const FriendlyException('Too slow.'),
     TrashedItem(
       id: 'one',
       original: 'S/old.txt',
@@ -175,6 +181,13 @@ void main() {
     await show(tester);
     await tester.tap(find.text('7.0 MB to free'));
     expect(trashOpened, 1);
+  });
+
+  testWidgets('the page works when the trash cannot be read', (tester) async {
+    phone.trashFails = true;
+    await show(tester);
+    expect(find.text('film.mkv'), findsOneWidget);
+    expect(find.text('Trash'), findsNothing);
   });
 
   testWidgets('a phone without a scan is asked to scan', (tester) async {

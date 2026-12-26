@@ -318,7 +318,7 @@ class _DuplicatesViewState extends State<DuplicatesView> {
         '${date.year}-${two(date.month)}-${two(date.day)}',
       ),
       onTap: file.isPicture || file.isMovie
-          ? () => showViewer(context, widget.state, [file], 0)
+          ? () => showViewer(context, widget.state, _selection, [file], 0)
           : canChange
           ? () => _selection.toggle(file)
           : null,

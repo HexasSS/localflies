@@ -11,6 +11,11 @@ organize them there, with no cable or cloud.
 | Storage | Which folders, files and file types fill the phone, as a list and a map, files worth cleaning up, and duplicates | Size of each app, similar photos |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
 
+In Files, a folder shows as a list or as thumbnails. Only the previews on screen
+are loaded. An open photo or video can be copied to the PC, moved, renamed and
+deleted, with the same questions as in the lists. After a move or delete the next
+one opens, and after the last one the viewer closes.
+
 ## Build order
 
 1. **Read-only browsing.** Pair, browse folders and photos, copy to the PC. Done
@@ -93,7 +98,8 @@ address. Answers to that question are not trusted.
    so they go to the trash and can be restored.
 3. The PC says that the trash takes space until it is emptied, how much that
    is, and leads there.
-4. WhatsApp's chats and backups are never suggested, not even as large files.
+4. WhatsApp's chats and backups are never suggested, not even as large files or when a backup was copied elsewhere.
+   Neither are hidden files, such as those that keep a folder out of the gallery.
    The PC warns that deleted WhatsApp media may no longer open in the chats.
 5. A list holds the 1,000 largest files and says so when there are more. Files
    that were changed or removed since the scan are left out.
@@ -102,7 +108,8 @@ address. Answers to that question are not trusted.
 
 1. The PC asks for the search, because the phone has to read files completely.
    Only files of 100 kB and more that share their size are compared, by the
-   SHA-256 of their whole content. WhatsApp's chats and backups are left out.
+   SHA-256 of their whole content. Files that are never suggested for cleaning up
+   are left out here too.
 2. In each group all but one are selected in advance. The one that stays is
    from the camera folder if there is one, then the oldest. Files in Download
    and WhatsApp stay only if there is no other. The person can choose another.

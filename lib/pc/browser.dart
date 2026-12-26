@@ -1,14 +1,9 @@
-import 'dart:io';
-
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
-import '../core/connection_retry.dart';
+import '../core/copier.dart';
 import '../core/models.dart';
 import 'actions.dart';
 import 'clean_view.dart';
-import 'dialogs.dart';
 import 'files_view.dart';
 import 'move_to_pc.dart';
 import 'pc_state.dart';
@@ -41,66 +36,6 @@ class _BrowserPageState extends State<BrowserPage> {
     _selection.dispose();
     _scan.dispose();
     super.dispose();
-  }
-
-  Future<void> _copy() async {
-    if (state.copier != null) return;
-    final items = _selection.items;
-    final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
-    if (folder == null || !mounted || state.copier != null) return;
-    Clash? forAll;
-    String message;
-    var showFolder = true;
-    try {
-      final result = await state.copy(items, folder, (path) async {
-        if (forAll case final answer?) return answer;
-        final (answer, all) = await _askClash(path);
-        if (all) forAll = answer;
-        return answer;
-      });
-      _selection.clear();
-      message = copySummary(result);
-      if (result.failed.isNotEmpty && mounted) {
-        await showFailures(
-          context,
-          'Some files were not copied',
-          result.failed,
-        );
-      }
-    } on CopyCancelled {
-      message = 'Copy cancelled. Files that were finished are kept.';
-    } catch (error) {
-      message = explain(error);
-      showFolder = false;
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        // With an action it would stay, and hold back every later message.
-        persist: false,
-        action: showFolder
-            ? SnackBarAction(
-                label: 'Open folder',
-                onPressed: () => _openFolder(folder),
-              )
-            : null,
-      ),
-    );
-  }
-
-  static Future<void> _openFolder(String folder) async {
-    final command = Platform.isWindows ? 'explorer.exe' : 'xdg-open';
-    await Process.start(command, [folder], mode: ProcessStartMode.detached);
-  }
-
-  Future<(Clash, bool)> _askClash(String path) async {
-    if (!mounted) return (Clash.skip, true);
-    return askClash(
-      context,
-      name: p.basename(path),
-      question: 'What should happen to the file on this computer?',
-    );
   }
 
   Future<void> _forget() async {
@@ -211,34 +146,7 @@ class _BrowserPageState extends State<BrowserPage> {
     }
     final List<Widget> children;
     if (copier != null) {
-      final progress = copier.progress;
-      children = [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                progress.filesTotal == 0
-                    ? 'Preparing to copy'
-                    : '${progress.isChecking ? 'Checking' : 'Copying'} '
-                          '${progress.current} '
-                          '(${formatSize(progress.bytesDone)} of '
-                          '${formatSize(progress.bytesTotal)})',
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: progress.bytesTotal == 0
-                    ? null
-                    : (progress.bytesDone / progress.bytesTotal).clamp(0, 1),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        TextButton(onPressed: copier.cancel, child: const Text('Cancel')),
-      ];
+      return CopyBar(copier: copier);
     } else {
       final items = _selection.items;
       final count = items.length;
@@ -283,7 +191,7 @@ class _BrowserPageState extends State<BrowserPage> {
                   label: const Text('Copy, then delete'),
                 ),
               FilledButton.icon(
-                onPressed: _copy,
+                onPressed: () => copyToComputer(context, state, _selection),
                 icon: const Icon(Icons.download),
                 label: const Text('Copy to this computer'),
               ),
@@ -297,6 +205,56 @@ class _BrowserPageState extends State<BrowserPage> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         child: Row(children: children),
+      ),
+    );
+  }
+}
+
+/// How far the running copy is, with a way to cancel it.
+class CopyBar extends StatelessWidget {
+  const CopyBar({super.key, required this.copier});
+
+  final RunningCopy copier;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = copier.progress;
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    progress.filesTotal == 0
+                        ? 'Preparing to copy'
+                        : '${progress.isChecking ? 'Checking' : 'Copying'} '
+                              '${progress.current} '
+                              '(${formatSize(progress.bytesDone)} of '
+                              '${formatSize(progress.bytesTotal)})',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 8),
+                  LinearProgressIndicator(
+                    value: progress.bytesTotal == 0
+                        ? null
+                        : (progress.bytesDone / progress.bytesTotal).clamp(
+                            0,
+                            1,
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 16),
+            TextButton(onPressed: copier.cancel, child: const Text('Cancel')),
+          ],
+        ),
       ),
     );
   }
@@ -319,6 +277,15 @@ class Selection extends ChangeNotifier {
       _items[entry.path] = entry;
     }
     notifyListeners();
+  }
+
+  /// Forgets what is no longer at these paths. The phone's storage does not
+  /// tell upper from lower case.
+  void drop(Iterable<String> paths) {
+    final gone = {for (final path in paths) path.toLowerCase()};
+    final before = _items.length;
+    _items.removeWhere((path, _) => gone.contains(path.toLowerCase()));
+    if (_items.length != before) notifyListeners();
   }
 
   void clear() {

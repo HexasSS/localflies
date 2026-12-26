@@ -128,6 +128,9 @@ void main() {
         'Android/media/com.whatsapp.w4b/WhatsApp Business/Databases/a.crypt14',
         'WhatsApp/Databases/msgstore.db.crypt14',
         'WhatsApp Business/Backups/a.zip',
+        'Documents/Old phone/WhatsApp/Databases/msgstore.db.crypt14',
+        'Download/msgstore-2026-01-01.1.db.crypt15',
+        'Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/Sent/.nomedia',
       ]) {
         expect(groups(path, megabytes: 900), isEmpty, reason: path);
       }
@@ -138,6 +141,9 @@ void main() {
       expect(groups('DCIM/Screen Recordings/a.mp4', megabytes: 60), {
         CleanGroup.screenshots,
         CleanGroup.large,
+      });
+      expect(groups('Movies/screen-20260101-120000.mp4'), {
+        CleanGroup.screenshots,
       });
       expect(groups('Documents/screenshots.pdf'), isEmpty);
       expect(groups('Download/a.pdf'), {CleanGroup.downloads});
@@ -272,6 +278,12 @@ void main() {
       await scan();
       expect(await names(CleanGroup.downloads), ['other.pdf', 'old.pdf']);
       expect(await names(CleanGroup.installers), ['app.apk']);
+      final photos = await client.cleanFiles(
+        CleanGroup.downloads,
+        any,
+        FileKind.photo,
+      );
+      expect((photos.files.length, photos.total.files), (0, 0));
       final totals = await client.cleanTotals(any);
       expect(totals.keys, CleanGroup.values);
       final downloads = totals[CleanGroup.downloads]!;
@@ -296,6 +308,38 @@ void main() {
       await File(p.join(shared.path, 'Download', 'app.apk')).delete();
       expect(await names(CleanGroup.downloads), ['old.pdf']);
       expect(await names(CleanGroup.installers), isEmpty);
+    });
+
+    test('a file that comes back into a new folder is suggested', () async {
+      const any = CleanFilter(days: 0);
+      Future<CleanList> downloads() =>
+          client.cleanFiles(CleanGroup.downloads, any);
+      const folder = 'Internal storage/Download';
+      await put('Download/a.pdf', 400);
+      await put('Download/b.pdf', 500);
+      await scan();
+      await client.trash(['$folder/a.pdf']);
+      await client.trash([folder]);
+      await client.createFolder('Internal storage', 'Download');
+      final item = (await client.listTrash()).singleWhere(
+        (item) => item.original == '$folder/a.pdf',
+      );
+      await client.restore([item.id]);
+      final list = await downloads();
+      expect(list.files.map((file) => file.name), ['a.pdf']);
+      expect((list.total.files, list.total.bytes), (1, 400));
+    });
+
+    test('totals leave out what other apps removed', () async {
+      const any = CleanFilter(days: 0);
+      await put('Download/a.pdf', 400);
+      await put('Download/b.pdf', 500);
+      await scan();
+      await File(p.join(shared.path, 'Download', 'b.pdf')).delete();
+      for (var i = 0; i < 2; i++) {
+        final total = (await client.cleanTotals(any))[CleanGroup.downloads]!;
+        expect((total.files, total.bytes), (1, 400));
+      }
     });
 
     test('suggestions need a scan', () async {

@@ -89,7 +89,7 @@ class _CleanViewState extends State<CleanView> {
     final finished = widget.scan.status?.finished;
     if (finished == _loaded) return;
     _loaded = finished;
-    if (finished != null) _load();
+    if (finished != null) _reload();
   }
 
   /// Shows files with the same content.
@@ -99,7 +99,26 @@ class _CleanViewState extends State<CleanView> {
   }
 
   void _onChange() {
-    if (_loaded != null) _load();
+    if (_loaded != null) _reload();
+  }
+
+  void _reload() {
+    _load();
+    _loadTrash();
+  }
+
+  /// Apart from the rest, because listing a full trash can take long, and the
+  /// page is of use without it.
+  Future<void> _loadTrash() async {
+    try {
+      final trash = await widget.state.ask((client) => client.listTrash());
+      if (!mounted) return;
+      setState(() {
+        _trash = trash.fold(0, (sum, item) => sum + item.entry.size);
+      });
+    } catch (_) {
+      // The Trash page says what is wrong.
+    }
   }
 
   Future<void> _load() async {
@@ -107,20 +126,19 @@ class _CleanViewState extends State<CleanView> {
     // The duplicates load on their own, but the totals and trash do not.
     final group = _group ?? CleanGroup.large;
     final filter = _filter;
+    final kind = _kind;
     setState(() => _error = null);
     try {
-      final (totals, list, trash) = await widget.state.ask(
+      final (totals, list) = await widget.state.ask(
         (client) async => (
           await client.cleanTotals(filter),
-          await client.cleanFiles(group, filter),
-          await client.listTrash(),
+          await client.cleanFiles(group, filter, kind),
         ),
       );
       if (!mounted || request != _request) return;
       setState(() {
         _totals = totals;
         _list = list;
-        _trash = trash.fold(0, (sum, item) => sum + item.entry.size);
       });
     } catch (error) {
       if (!mounted || request != _request) return;
@@ -344,7 +362,11 @@ class _CleanViewState extends State<CleanView> {
                   selected: _kind == kind,
                   onSelected: (_) {
                     widget.selection.clear();
-                    setState(() => _kind = kind);
+                    setState(() {
+                      _kind = kind;
+                      _list = null;
+                    });
+                    _load();
                   },
                 ),
             if (files.isNotEmpty)
@@ -373,7 +395,13 @@ class _CleanViewState extends State<CleanView> {
       for (final other in all)
         if (other.isPicture || other.isMovie) other,
     ];
-    showViewer(context, widget.state, viewable, viewable.indexOf(file));
+    showViewer(
+      context,
+      widget.state,
+      widget.selection,
+      viewable,
+      viewable.indexOf(file),
+    );
   }
 
   Widget _grid(List<RemoteEntry> files) => GridView.builder(

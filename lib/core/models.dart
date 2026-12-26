@@ -35,27 +35,42 @@ class RemoteEntry {
   final DateTime? taken;
   final bool isVideo;
 
+  /// The same file under another path.
+  RemoteEntry at(String path) => RemoteEntry(
+    path: path,
+    isFolder: isFolder,
+    size: size,
+    modified: modified,
+    taken: taken,
+    isVideo: isVideo,
+  );
+
   /// Changes whenever the file's content does, as far as size and date tell.
   String get version => '$size-${modified?.millisecondsSinceEpoch}';
 
   String get name => path.split('/').last;
 
-  bool get isPicture => const {
-    'jpg',
-    'jpeg',
-    'png',
-    'gif',
-    'webp',
-    'bmp',
-    'heic',
-    'heif',
-    'avif',
-    'dng', //
-  }.contains(_extension);
+  bool get isPicture =>
+      !isFolder &&
+      const {
+        'jpg',
+        'jpeg',
+        'png',
+        'gif',
+        'webp',
+        'bmp',
+        'heic',
+        'heif',
+        'avif',
+        'dng', //
+      }.contains(_extension);
 
   bool get isMovie =>
-      isVideo ||
-      const {'mp4', 'mkv', 'webm', 'mov', '3gp', 'avi'}.contains(_extension);
+      !isFolder &&
+      (isVideo ||
+          const {
+            'mp4', 'mkv', 'webm', 'mov', '3gp', 'avi', //
+          }.contains(_extension));
 
   String get _extension =>
       name.contains('.') ? name.split('.').last.toLowerCase() : '';

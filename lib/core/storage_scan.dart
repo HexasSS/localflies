@@ -182,6 +182,9 @@ class StorageStatus {
   };
 }
 
+/// Whether something is there, by shared path, and in which order that changed.
+typedef Changes = Map<String, ({int order, bool exists})>;
+
 /// The outcome of one walk through the shared folders.
 class ScanResult {
   ScanResult(
@@ -207,16 +210,27 @@ class ScanResult {
   /// Files that may have the same content, because their size is the same.
   final List<List<RemoteEntry>> sameSize;
 
-  /// Paths that were moved, renamed or deleted since the scan.
-  Set<String> _gone = {};
+  /// What the app itself changed since the scan.
+  Changes _changes = {};
+
+  /// Files that another app changed or removed since the scan.
+  final _outdated = <String>{};
+
+  /// Leaves [file] out from now on, as long as it is not put back.
+  void drop(RemoteEntry file) => _outdated.add(file.path);
 
   bool _isThere(RemoteEntry file) {
-    if (_gone.isEmpty) return true;
+    if (_outdated.contains(file.path)) return false;
+    if (_changes.isEmpty) return true;
+    // The last change counts, of the file or of a folder it is in. A file can
+    // be put back into a folder that was deleted before.
+    var last = (order: -1, exists: true);
     var path = file.path;
     while (true) {
-      if (_gone.contains(path)) return false;
+      final change = _changes[path];
+      if (change != null && change.order > last.order) last = change;
       final slash = path.lastIndexOf('/');
-      if (slash < 0) return true;
+      if (slash < 0) return last.exists;
       path = path.substring(0, slash);
     }
   }
@@ -260,8 +274,9 @@ class StorageScanner {
   /// The last complete scan. Kept while a new one runs.
   ScanResult? result;
 
-  /// Like [ScanResult._gone], for a scan that has not ended yet.
-  final _goneMeanwhile = <String>{};
+  /// Changes since the running scan began.
+  final Changes _meanwhile = {};
+  int _order = 0;
 
   late final _job = BackgroundJob<(int, int), ScanResult>(
     onProgress: (progress) {
@@ -269,7 +284,7 @@ class StorageScanner {
       bytes = progress.$2;
     },
     onResult: (found) {
-      result = found.._gone = {..._goneMeanwhile};
+      result = found.._changes = {..._meanwhile};
       files = found.kinds.values.fold(0, (sum, kind) => sum + kind.files);
       bytes = found.kinds.values.fold(0, (sum, kind) => sum + kind.bytes);
     },
@@ -283,16 +298,17 @@ class StorageScanner {
     if (state == ScanState.running) return;
     files = 0;
     bytes = 0;
-    _goneMeanwhile.clear();
+    _meanwhile.clear();
     await _job.start(_scan, roots);
   }
 
   /// Tells the scan that the app changed something, so that files that are no
   /// longer there are not offered again. [path] is a shared path.
   void changed(String path, {required bool exists}) {
-    for (final gone in [?result?._gone, _goneMeanwhile]) {
-      exists ? gone.remove(path) : gone.add(path);
-    }
+    final change = (order: _order++, exists: exists);
+    _meanwhile[path] = change;
+    result?._changes[path] = change;
+    if (exists) result?._outdated.remove(path);
   }
 
   /// Stops a running scan. The result of an earlier one stays.
@@ -338,8 +354,7 @@ ScanResult scanFolders(
     for (final group in cleanGroupsOf(entry, kind)) {
       clean.putIfAbsent(group, () => []).add(entry);
     }
-    if (stat.size >= StorageScanner.smallestDuplicate &&
-        !isPrivateToWhatsApp(foldersOf(path))) {
+    if (stat.size >= StorageScanner.smallestDuplicate && !isOffLimits(entry)) {
       bySize.putIfAbsent(stat.size, () => []).add(entry);
     }
     files++;

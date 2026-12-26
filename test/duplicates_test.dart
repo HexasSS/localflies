@@ -105,8 +105,10 @@ void main() {
       expect(status.bytesTotal, 1200000);
     });
 
-    test('leave small files and WhatsApp backups out', () async {
+    test('leave small, hidden and backup files out', () async {
       for (final name in ['a', 'b']) {
+        await put('$name/.cache', 2);
+        await put('$name/msgstore.db.crypt15', 3);
         await onPhone('$name.txt').writeAsBytes(Uint8List(99999));
         await put('Android/media/com.whatsapp/WhatsApp/Backups/$name', 1);
       }

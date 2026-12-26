@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
+import 'actions.dart';
 import 'albums_view.dart';
 import 'browser.dart';
 import 'drag_drop.dart';
@@ -377,6 +378,7 @@ class _PhotosViewState extends State<PhotosView> {
                     onOpen: () => showViewer(
                       context,
                       widget.state,
+                      widget.selection,
                       all,
                       all.indexOf(entries[index]),
                     ),
@@ -484,23 +486,33 @@ class PhotoTile extends StatelessWidget {
 Future<void> showViewer(
   BuildContext context,
   PcState state,
+  Selection selection,
   List<RemoteEntry> entries,
   int index,
 ) => Navigator.push(
   context,
   MaterialPageRoute<void>(
-    builder: (_) => _Viewer(state: state, entries: entries, start: index),
+    builder: (_) => _Viewer(
+      state: state,
+      selection: selection,
+      entries: entries,
+      start: index,
+    ),
   ),
 );
 
 class _Viewer extends StatefulWidget {
   const _Viewer({
     required this.state,
+    required this.selection,
     required this.entries,
     required this.start,
   });
 
   final PcState state;
+
+  /// What is ticked in the page below.
+  final Selection selection;
   final List<RemoteEntry> entries;
   final int start;
 
@@ -509,15 +521,75 @@ class _Viewer extends StatefulWidget {
 }
 
 class _ViewerState extends State<_Viewer> {
+  late final _entries = [...widget.entries];
   late int _index = widget.start;
 
-  void _move(int step) => setState(
-    () => _index = (_index + step).clamp(0, widget.entries.length - 1),
-  );
+  void _move(int step) =>
+      setState(() => _index = (_index + step).clamp(0, _entries.length - 1));
+
+  /// The actions of the grids, for the one file that is open.
+  Selection get _open => Selection()..toggle(_entries[_index]);
+
+  Future<void> _moveToFolder() async {
+    final moved = await moveSelected(context, widget.state, _open);
+    // Where something moved to, a file that was replaced may still be listed.
+    _remove([
+      for (final result in moved) ...[result.path, ?result.newPath],
+    ]);
+  }
+
+  Future<void> _trash() async =>
+      _remove(await trashSelected(context, widget.state, _open));
+
+  /// Goes on to the next file when this one has left, and closes after the last.
+  void _remove(List<String> paths) {
+    if (paths.isEmpty) return;
+    widget.selection.drop(paths);
+    if (!mounted) return;
+    final gone = {for (final path in paths) path.toLowerCase()};
+    bool isGone(RemoteEntry entry) => gone.contains(entry.path.toLowerCase());
+    if (_entries.every(isGone)) return Navigator.pop(context);
+    final before = _entries.take(_index).where(isGone).length;
+    setState(() {
+      _entries.removeWhere(isGone);
+      _index = (_index - before).clamp(0, _entries.length - 1);
+    });
+  }
+
+  Future<void> _rename() async {
+    final old = _entries[_index];
+    final path = await renameSelected(context, widget.state, _open);
+    if (path == null) return;
+    widget.selection.drop([old.path]);
+    if (!mounted) return;
+    final index = _entries.indexOf(old);
+    if (index >= 0) setState(() => _entries[index] = old.at(path));
+  }
+
+  List<Widget> _actions() {
+    // As in the grids, nothing is changed while a copy runs.
+    final busy = widget.state.copier != null;
+    Widget button(String tooltip, IconData icon, VoidCallback onPressed) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: busy ? null : onPressed,
+          icon: Icon(icon),
+        );
+    return [
+      button(
+        'Copy to this computer',
+        Icons.download,
+        () => copyToComputer(context, widget.state, _open),
+      ),
+      button('Move', Icons.drive_file_move_outlined, _moveToFolder),
+      button('Rename', Icons.edit_outlined, _rename),
+      button('Delete', Icons.delete_outline, _trash),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    final entry = widget.entries[_index];
+    final entry = _entries[_index];
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
@@ -531,6 +603,15 @@ class _ViewerState extends State<_Viewer> {
           appBar: AppBar(
             title: Text(entry.name),
             actions: [
+              // Without focus, so that Space stays with the video.
+              ExcludeFocus(
+                child: ListenableBuilder(
+                  listenable: widget.state,
+                  builder: (_, _) =>
+                      Row(mainAxisSize: MainAxisSize.min, children: _actions()),
+                ),
+              ),
+              const SizedBox(height: 24, child: VerticalDivider(width: 24)),
               IconButton(
                 tooltip: 'Previous',
                 onPressed: _index == 0 ? null : () => _move(-1),
@@ -538,13 +619,21 @@ class _ViewerState extends State<_Viewer> {
               ),
               IconButton(
                 tooltip: 'Next',
-                onPressed: _index == widget.entries.length - 1
+                onPressed: _index == _entries.length - 1
                     ? null
                     : () => _move(1),
                 icon: const Icon(Icons.chevron_right),
               ),
               const SizedBox(width: 8),
             ],
+          ),
+          // The bar of the page below is hidden by this one.
+          bottomNavigationBar: ListenableBuilder(
+            listenable: widget.state,
+            builder: (_, _) => switch (widget.state.copier) {
+              final copier? => CopyBar(copier: copier),
+              null => const SizedBox.shrink(),
+            },
           ),
           body: entry.isMovie
               ? VideoView(

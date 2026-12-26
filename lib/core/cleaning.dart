@@ -54,7 +54,17 @@ class CleanList {
   Map<String, dynamic> toJson() => {'files': files, 'total': total};
 }
 
-final _screenshot = RegExp(r'screen[ _-]?(shot|record)', caseSensitive: false);
+/// Also the names that Android's own recorder gives: screen-20261226-101500.mp4.
+final _screenshot = RegExp(
+  r'screen([ _-]?(shot|record)|-\d{8}-)',
+  caseSensitive: false,
+);
+
+/// A copy of WhatsApp's chats, wherever the person put it.
+final _chatBackup = RegExp(
+  r'^msgstore|\.crypt\d*$|^chatstorage\.sqlite',
+  caseSensitive: false,
+);
 
 /// WhatsApp's own folders now, and where older versions kept them.
 final _whatsapp = RegExp(
@@ -73,15 +83,28 @@ List<String> foldersOf(String path) {
 
 bool isWhatsApp(List<String> folders) => _whatsapp.hasMatch(folders.join('/'));
 
-/// Chats and their backups live next to WhatsApp's media. Losing those cannot
-/// be made good, so they are never suggested, however large they are.
-bool isPrivateToWhatsApp(List<String> folders) =>
-    isWhatsApp(folders) && !_whatsappMedia.hasMatch(folders.join('/'));
+/// Deleting this may leave a gap in a chat.
+bool isWhatsAppMedia(String path) => _whatsappMedia.hasMatch(
+  path.substring(path.indexOf('/') + 1).toLowerCase(),
+);
+
+/// Files that are never suggested, however large they are.
+///
+/// Chats and their backups live next to WhatsApp's media, and may be copied
+/// elsewhere. Losing those cannot be made good. Hidden files are for apps:
+/// without its ".nomedia" file, a folder that is meant to stay private shows up
+/// in the gallery.
+bool isOffLimits(RemoteEntry file) {
+  final folders = foldersOf(file.path);
+  return file.name.startsWith('.') ||
+      _chatBackup.hasMatch(file.name) ||
+      (isWhatsApp(folders) && !_whatsappMedia.hasMatch(folders.join('/')));
+}
 
 /// The groups a scanned file belongs to, before any [CleanFilter].
 Set<CleanGroup> cleanGroupsOf(RemoteEntry file, FileKind kind) {
+  if (isOffLimits(file)) return const {};
   final folders = foldersOf(file.path);
-  if (isPrivateToWhatsApp(folders)) return const {};
   final isPicture = kind == FileKind.photo || kind == FileKind.video;
   return {
     if (file.size >= CleanFilter.smallestMegabytes * 1000000) CleanGroup.large,

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
+
 import 'cleaning.dart';
 import 'duplicates.dart';
 import 'identity.dart';
@@ -319,20 +321,22 @@ class PhoneServer {
         final name = query['kind'];
         final kind = FileKind.values.asNameMap()[name];
         if (name != null && kind == null) throw const FormatException();
-        final files = await _unchanged(_scanned().largest(kind));
-        return _reply(request, {'entries': files});
+        return _reply(request, {
+          'entries': await _current(_scanned().largest(kind)),
+        });
       case 'GET /v1/storage/clean':
         final filter = CleanFilter.fromQuery(query);
-        final result = _scanned();
         return _reply(request, {
           for (final group in CleanGroup.values)
-            group.name: _total(result.clean(group, filter)),
+            group.name: (await _clean(group, filter)).total,
         });
       case 'GET /v1/storage/clean/files':
         final group = _choice(CleanGroup.values, query['group']);
-        final files = _scanned().clean(group, CleanFilter.fromQuery(query));
-        final shown = await _unchanged(files.take(CleanList.most).toList());
-        return _reply(request, CleanList(shown, _total(files)).toJson());
+        final kind = query['kind'] == null
+            ? null
+            : _choice(FileKind.values, query['kind']);
+        final list = await _clean(group, CleanFilter.fromQuery(query), kind);
+        return _reply(request, list.toJson());
       case 'GET /v1/duplicates':
         return _reply(request, (await _duplicateStatus()).toJson());
       case 'POST /v1/duplicates/search':
@@ -347,6 +351,37 @@ class PhoneServer {
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
     }
     return _change(request, route, query, pc);
+  }
+
+  /// The files of a group. The largest ones, which matter most for the total,
+  /// are checked to be there still.
+  Future<CleanList> _clean(
+    CleanGroup group,
+    CleanFilter filter, [
+    FileKind? kind,
+  ]) async {
+    final scanned = _scanned();
+    final files = [
+      for (final file in scanned.clean(group, filter))
+        if (kind == null || FileKind.of(file) == kind) file,
+    ];
+    final shown = <RemoteEntry>[];
+    final total = _total(files);
+    // Files that other apps removed must not take the place of others.
+    for (final some in files.slices(CleanList.most)) {
+      final there = await _unchanged(some);
+      final paths = {for (final file in there) file.path};
+      for (final file in some) {
+        if (paths.contains(file.path)) continue;
+        scanned.drop(file);
+        total
+          ..files -= 1
+          ..bytes -= file.size;
+      }
+      shown.addAll(there);
+      if (shown.length >= CleanList.most) break;
+    }
+    return CleanList(shown.take(CleanList.most).toList(), total);
   }
 
   static FolderTotal _total(Iterable<RemoteEntry> files) {
@@ -366,6 +401,30 @@ class PhoneServer {
       for (final (index, file) in files.indexed)
         if (checked[index]) file,
     ];
+  }
+
+  /// Scanned files that are still there, with their size and date of now.
+  Future<List<RemoteEntry>> _current(List<RemoteEntry> files) async {
+    final found = await Future.wait([
+      for (final file in files)
+        () async {
+          try {
+            final stat = await FileStat.stat(await tree.resolve(file.path));
+            if (stat.type != FileSystemEntityType.file) return null;
+            return RemoteEntry(
+              path: file.path,
+              isFolder: false,
+              size: stat.size,
+              modified: stat.modified,
+              taken: file.taken,
+              isVideo: file.isVideo,
+            );
+          } on FriendlyException {
+            return null;
+          }
+        }(),
+    ]);
+    return found.nonNulls.toList();
   }
 
   Future<DuplicateStatus> _duplicateStatus() async {
