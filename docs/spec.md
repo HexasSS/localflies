@@ -122,9 +122,15 @@ address. Answers to that question are not trusted.
 1. The person chooses a folder on the PC, and either all photos and videos or
    only new ones. New is everything that was not on the phone at that moment,
    whatever its date. It can be turned off at any time.
+   The person also chooses the phone folders: all, also ones that are new later,
+   or only some. Changing this removes nothing from the backup. A folder that is
+   chosen later brings its photos too, with "only new" those that came after the
+   backup was set up. When a full look finds nothing in a chosen folder, the
+   page names it, because it may have been renamed or moved.
 2. The PC does the work: it looks for new photos every two minutes. That needs
    the PC app open, sharing on, and the same network. The Backup page says so,
-   and says what it is waiting for. Usually it looks at the newest photos only,
+   and says what it is waiting for. Usually it looks at the newest photos of the
+   chosen folders only,
    and at all of them when it starts, every six hours, and after a problem.
 3. It only copies. It never changes the phone, and never replaces or deletes a
    finished file on the PC. A taken name gets a number.
