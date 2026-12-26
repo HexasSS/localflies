@@ -115,7 +115,7 @@ class _CleanViewState extends State<CleanView> {
   int _request = 0;
 
   /// The paths of listed files that also are in the backup on this computer.
-  Set<String> _copies = const {};
+  final _copies = ValueNotifier<Set<String>>(const {});
   int _copiesRequest = 0;
   Object? _backupSeen;
   late final AppLifecycleListener _lifecycle;
@@ -138,6 +138,7 @@ class _CleanViewState extends State<CleanView> {
     widget.state.changes.removeListener(_onChange);
     widget.state.backup.removeListener(_onBackup);
     _lifecycle.dispose();
+    _copies.dispose();
     super.dispose();
   }
 
@@ -167,16 +168,19 @@ class _CleanViewState extends State<CleanView> {
     _findCopies();
   }
 
+  /// Until it is known again, nothing is marked: someone who trusts a mark may
+  /// delete the only copy.
   Future<void> _findCopies() async {
+    _copies.value = const {};
     final files = _list?.files;
     if (files == null) return;
     final request = ++_copiesRequest;
     final copies = await widget.state.backup.findCopies(files);
     if (!mounted || request != _copiesRequest) return;
-    setState(() => _copies = copies);
+    _copies.value = copies;
   }
 
-  bool _isBackedUp(RemoteEntry file) => _copies.contains(file.path);
+  bool _isBackedUp(RemoteEntry file) => _copies.value.contains(file.path);
 
   void _reload() {
     _load();
@@ -215,8 +219,6 @@ class _CleanViewState extends State<CleanView> {
       setState(() {
         _totals = totals;
         _list = list;
-        // Nothing is marked before it was checked.
-        _copies = const {};
       });
       await _findCopies();
     } catch (error) {
@@ -372,7 +374,19 @@ class _CleanViewState extends State<CleanView> {
       );
     }
     if (_error case final error?) {
-      return LoadError(message: error, onRetry: _load);
+      // With the filters, because another choice may be what helps.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: _controls(null, const []),
+          ),
+          Expanded(
+            child: LoadError(message: error, onRetry: _load),
+          ),
+        ],
+      );
     }
     final list = _list;
     if (list == null) return const Center(child: CircularProgressIndicator());
@@ -381,7 +395,7 @@ class _CleanViewState extends State<CleanView> {
         if (_kind == null || FileKind.of(file) == _kind) file,
     ]);
     return ListenableBuilder(
-      listenable: widget.selection,
+      listenable: Listenable.merge([widget.selection, _copies]),
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -405,7 +419,7 @@ class _CleanViewState extends State<CleanView> {
     );
   }
 
-  Widget _controls(CleanList list, List<RemoteEntry> files) {
+  Widget _controls(CleanList? list, List<RemoteEntry> files) {
     final note = _groups[_group]!.$3;
     final allSelected =
         files.isNotEmpty && files.every(widget.selection.contains);
@@ -413,7 +427,7 @@ class _CleanViewState extends State<CleanView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (note != null) Text(note),
-        if (list.total.files > CleanList.most)
+        if (list != null && list.total.files > CleanList.most)
           Text(
             'These are the ${list.files.length} largest of '
             '${list.total.files} files. The next ones follow once these are '
@@ -495,7 +509,7 @@ class _CleanViewState extends State<CleanView> {
       widget.selection,
       viewable,
       viewable.indexOf(file),
-      isBackedUp: _isBackedUp,
+      backedUp: _copies,
     );
   }
 

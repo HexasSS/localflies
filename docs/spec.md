@@ -127,7 +127,8 @@ address. Answers to that question are not trusted.
 8. A file is marked as backed up only if the photo backup copied this version of
    it from this path on this phone, and the backup folder has a file with its
    name, size and date at that moment. This is checked when the list loads, when
-   a backup ends and when the person returns to the window. The content is not
+   a backup ends and when the person returns to the window, also for a file that is
+   open. During the check nothing is marked. The content is not
    compared, and other copies on the PC are not marked.
 
 ## Photo backup

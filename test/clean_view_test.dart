@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -19,11 +20,17 @@ class _Backup extends BackupState {
 
   var copies = <String>{};
 
+  /// Holds the answer back.
+  Completer<void>? hold;
+
   @override
-  Future<Set<String>> findCopies(List<RemoteEntry> files) async => {
-    for (final file in files)
-      if (copies.contains(file.path)) file.path,
-  };
+  Future<Set<String>> findCopies(List<RemoteEntry> files) async {
+    await hold?.future;
+    return {
+      for (final file in files)
+        if (copies.contains(file.path)) file.path,
+    };
+  }
 }
 
 class _State extends PcState {
@@ -55,6 +62,7 @@ class _Phone extends PcClient {
   var isOld = false;
   var forgotScan = false;
   var cannotClean = false;
+  var knowsAges = true;
   var trashFails = false;
   final asked = <String>[];
   (FileKind?, int)? askedFor;
@@ -111,6 +119,9 @@ class _Phone extends PcClient {
   ]) async {
     asked.add('${group.name} ${filter.megabytes} ${filter.days}');
     askedFor = (kind, filter.daysOf(group));
+    if (!knowsAges && filter.otherDays > 0) {
+      throw const FriendlyException('Update the app.');
+    }
     final found = files[group] ?? [];
     return CleanList(found, FolderTotal(files: found.length));
   }
@@ -314,21 +325,63 @@ void main() {
     expect(find.text('All types'), findsNothing);
   });
 
+  void comeBack(WidgetTester tester) {
+    for (final now in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(now);
+    }
+  }
+
+  testWidgets('the mark of an open file goes too', (tester) async {
+    phone.files[CleanGroup.large] = [_Phone._file('S/a.jpg', 200)];
+    await show(tester);
+    state.backup.copies = {'S/a.jpg'};
+    comeBack(tester);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('a.jpg'));
+    // The photo itself never loads here, so its spinner never settles.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final mark = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byType(BackedUpMark),
+    );
+    expect(mark, findsOneWidget);
+
+    // Not even while the check runs.
+    final hold = state.backup.hold = Completer<void>();
+    comeBack(tester);
+    await tester.pump();
+    expect(mark, findsNothing);
+    state.backup.copies = {};
+    hold.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(mark, findsNothing);
+  });
+
+  testWidgets('an age that the phone does not know can be undone', (
+    tester,
+  ) async {
+    phone.knowsAges = false;
+    await show(tester);
+    await tester.tap(find.text('Any age'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Over a year').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Update the app.'), findsOneWidget);
+    await tester.tap(find.text('Over a year'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Any age').last);
+    await tester.pumpAndSettle();
+    expect(find.text('film.mkv'), findsOneWidget);
+  });
+
   testWidgets('a mark goes when its copy is gone', (tester) async {
     await show(tester);
     final mark = find.byType(BackedUpMark);
     expect(mark, findsNothing);
     state.backup.copies = {'S/Movies/film.mkv'};
-    void comeBack() {
-      for (final now in [
-        AppLifecycleState.inactive,
-        AppLifecycleState.resumed,
-      ]) {
-        tester.binding.handleAppLifecycleStateChanged(now);
-      }
-    }
-
-    comeBack();
+    comeBack(tester);
     await tester.pumpAndSettle();
     expect(
       find.descendant(
@@ -343,7 +396,7 @@ void main() {
     expect(mark, findsOneWidget);
 
     state.backup.copies = {};
-    comeBack();
+    comeBack(tester);
     await tester.pumpAndSettle();
     expect(mark, findsNothing);
   });

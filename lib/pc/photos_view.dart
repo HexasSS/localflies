@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -492,7 +493,7 @@ Future<void> showViewer(
   Selection selection,
   List<RemoteEntry> entries,
   int index, {
-  bool Function(RemoteEntry)? isBackedUp,
+  ValueListenable<Set<String>>? backedUp,
 }) => Navigator.push(
   context,
   MaterialPageRoute<void>(
@@ -501,7 +502,7 @@ Future<void> showViewer(
       selection: selection,
       entries: entries,
       start: index,
-      isBackedUp: isBackedUp,
+      backedUp: backedUp,
     ),
   ),
 );
@@ -512,7 +513,7 @@ class _Viewer extends StatefulWidget {
     required this.selection,
     required this.entries,
     required this.start,
-    this.isBackedUp,
+    this.backedUp,
   });
 
   final PcState state;
@@ -522,8 +523,9 @@ class _Viewer extends StatefulWidget {
   final List<RemoteEntry> entries;
   final int start;
 
-  /// Null where the page below does not tell.
-  final bool Function(RemoteEntry)? isBackedUp;
+  /// The paths of files that are in the photo backup. It can change while a
+  /// file is open. Null where the page below does not tell.
+  final ValueListenable<Set<String>>? backedUp;
 
   @override
   State<_Viewer> createState() => _ViewerState();
@@ -648,10 +650,16 @@ class _ViewerState extends State<_Viewer> {
                       '${formatSize(entry.size)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                    if (widget.isBackedUp?.call(entry) ?? false) ...const [
-                      SizedBox(width: 12),
-                      BackedUpMark(),
-                    ],
+                    if (widget.backedUp case final backedUp?)
+                      ValueListenableBuilder(
+                        valueListenable: backedUp,
+                        builder: (_, paths, _) => paths.contains(entry.path)
+                            ? const Padding(
+                                padding: EdgeInsets.only(left: 12),
+                                child: BackedUpMark(),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
                   ],
                 ),
               ],
