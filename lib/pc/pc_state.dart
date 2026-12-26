@@ -125,9 +125,36 @@ class PcState extends ChangeNotifier {
       client: () => client,
       reconnect: relocate,
       onClash: onClash,
-      onProgress: (_) => notifyListeners(),
+      onProgress: _onProgress,
     );
     return _run(copier, () => copier.copy(items, folder));
+  }
+
+  /// Copies files here and moves the originals to the phone's trash, each only
+  /// after its copy was proven identical. Nothing goes to the trash when the
+  /// copy is cancelled or the connection is lost.
+  Future<(CopyProgress, List<ChangeResult>)> copyThenTrash(
+    List<RemoteEntry> files,
+    String folder,
+    Future<Clash> Function(String existingPath) onClash,
+  ) async {
+    // An older phone app cannot check copies. Better to know before copying.
+    await ask((client) => client.duplicates());
+    final copier = Copier(
+      phoneId: client!.phone.fingerprint,
+      client: () => client,
+      reconnect: relocate,
+      onClash: onClash,
+      verify: true,
+      onProgress: _onProgress,
+    );
+    final result = await _run(copier, () => copier.copy(files, folder));
+    final versions = copier.verified;
+    if (versions.isEmpty) return (result, const <ChangeResult>[]);
+    final trashed = await change(
+      (client) => client.trash(versions.keys.toList(), versions: versions),
+    );
+    return (result, trashed);
   }
 
   /// Copies files and folders of this PC into a folder on the phone.
@@ -140,13 +167,26 @@ class PcState extends ChangeNotifier {
       client: () => client,
       reconnect: relocate,
       onClash: onClash,
-      onProgress: (_) => notifyListeners(),
+      onProgress: _onProgress,
     );
     return _run(
       uploader,
       () =>
           uploader.copy(localPaths, folder).whenComplete(() => changes.value++),
     );
+  }
+
+  final _sinceProgress = Stopwatch()..start();
+  Object? _lastStep;
+
+  /// Data arrives in thousands of small parts. Drawing the page for each of
+  /// them would slow the copy down.
+  void _onProgress(CopyProgress progress) {
+    final step = (progress.current, progress.filesDone, progress.isChecking);
+    if (step == _lastStep && _sinceProgress.elapsedMilliseconds < 100) return;
+    _lastStep = step;
+    _sinceProgress.reset();
+    notifyListeners();
   }
 
   Future<CopyProgress> _run(

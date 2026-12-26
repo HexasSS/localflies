@@ -8,7 +8,7 @@ organize them there, with no cable or cloud.
 | View | Folders, a photo and video grid by date or by album with a filter for photos or videos, newest or oldest first, and a jump to a date, thumbnails, image preview, videos that play on the PC without being copied, search by name, type, size and date | |
 | Copy | Phone to PC and PC to phone, several files at once | Automatic photo backup |
 | Organize | New folder, move, rename, delete to a restorable trash folder | Bulk rename |
-| Storage | Which folders, files and file types fill the phone, as a list and a map, and files worth cleaning up | Duplicate finder |
+| Storage | Which folders, files and file types fill the phone, as a list and a map, files worth cleaning up, and duplicates | Size of each app, similar photos |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
 
 In Files, a folder shows as a list or as thumbnails. Only the previews on screen
@@ -25,8 +25,8 @@ one opens, and after the last one the viewer closes.
 3. **Real-device testing.** Large folders, dropped Wi-Fi, locked phone, then an
    APK and a Windows installer.
 
-After these, as separate work: copy to the PC and then remove from the phone once
-the copy is proven identical, automatic photo backup, and search by name, type, size and date (see Search). Drag and drop between the
+After these, as separate work: automatic photo backup, and search by name, type,
+size and date (see Search). Drag and drop between the
 phone and Windows folders is part of step 2.
 
 ## Roles
@@ -118,6 +118,30 @@ address. Answers to that question are not trusted.
    there are in all.
 5. Results can be opened, copied, moved, renamed, deleted and dragged out as in
    the other lists, or shown in their folder in Files.
+
+## Duplicates
+
+1. The PC asks for the search, because the phone has to read files completely.
+   Only files of 100 kB and more that share their size are compared, by the
+   SHA-256 of their whole content. Files that are never suggested for cleaning up
+   are left out here too.
+2. In each group all but one are selected in advance. The one that stays is
+   from the camera folder if there is one, then the oldest. Files in Download
+   and WhatsApp stay only if there is no other. The person can choose another.
+3. One of each always stays. The PC does not let the last one be selected, and
+   the phone refuses to delete a file unless another file of its group is still
+   there, unchanged since the search.
+
+## Copy, then delete
+
+1. A file goes to the phone's trash only after the SHA-256 of its copy on the PC
+   matches the one the phone computes. The copy is checked before it gets its
+   final name. If it differs, it is discarded and the file stays on the phone.
+2. A file that changed after the check stays, and so do skipped files.
+3. Nothing is deleted when the copy is cancelled or the connection is lost.
+   Doing it again recognizes files that are already on the PC.
+4. It works on files, not folders, because a folder may get new files while it is
+   copied.
 
 ## Playing videos
 

@@ -8,6 +8,7 @@ import 'package:collection/collection.dart';
 import 'cleaning.dart';
 import 'file_search.dart';
 import 'identity.dart';
+import 'duplicates.dart';
 import 'models.dart';
 import 'pairing.dart';
 import 'phone_changes.dart';
@@ -346,6 +347,35 @@ class PcClient {
       'versions': {for (final path in part) path: ?versions[path]},
     },
   );
+
+  Future<DuplicateStatus> duplicates() => _duplicates('GET', '');
+  Future<DuplicateStatus> findDuplicates() => _duplicates('POST', '/search');
+  Future<DuplicateStatus> cancelDuplicates() => _duplicates('POST', '/cancel');
+
+  Future<DuplicateStatus> _duplicates(String method, String action) async =>
+      DuplicateStatus.fromJson(
+        await _client.json(method, '/v1/duplicates$action', headers: _auth),
+      );
+
+  /// Moves duplicates to the trash. The phone keeps any file that has no other
+  /// copy left.
+  Future<List<ChangeResult>> trashDuplicates(List<String> paths) =>
+      _change('/v1/duplicates/trash', paths);
+
+  /// The SHA-256 of a file on the phone, and the version it belongs to.
+  Future<({String sha256, String version})> hash(String path) async {
+    final json = await _client.json(
+      'GET',
+      '/v1/hash',
+      query: {'path': path},
+      headers: _auth,
+    );
+    if (json['error'] case final String error) throw FriendlyException(error);
+    return (
+      sha256: json['sha256'] as String,
+      version: json['version'] as String,
+    );
+  }
 
   Future<List<TrashedItem>> listTrash() =>
       _list('GET', '/v1/trash', 'items', TrashedItem.fromJson);
