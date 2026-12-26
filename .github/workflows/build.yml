@@ -63,8 +63,11 @@ jobs:
         with:
           name: localflies-windows
           path: build/windows/x64/runner/Release
-      # Last, because it replaces the app that was built above.
-      - run: flutter build windows --release -t tool/dialog_app.dart
+      # Last, because it replaces the app that was built above. Only for pull
+      # requests, because a second build takes a while.
+      - if: github.event_name == 'pull_request'
+        run: flutter build windows --release -t tool/dialog_app.dart
       - name: Try quitting it while a folder dialog is open
+        if: github.event_name == 'pull_request'
         shell: pwsh
         run: tool/check_windows_dialog.ps1 build/windows/x64/runner/Release
