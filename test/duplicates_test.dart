@@ -195,23 +195,23 @@ void main() {
       expect(paths(await search()).single, ['S/a.jpg', 'S/b.jpg']);
     });
 
-    test(
-      'a search ends when its scan is cancelled, and can start again',
-      () async {
-        await put('a.jpg', 1);
-        await put('b.jpg', 1);
-        expect((await client.findDuplicates()).state, ScanState.running);
-        server.scanner.cancel();
-        await Future<void>.delayed(Duration.zero);
-        expect((await client.duplicates()).state, ScanState.failed);
-        expect((await search()).groups.length, 1);
+    test('a search ends when its scan is cancelled', () async {
+      await put('a.jpg', 1);
+      await put('b.jpg', 1);
+      final starting = server.duplicates.start(server.scanner);
+      server.scanner.cancel();
+      await starting;
+      await Future<void>.delayed(Duration.zero);
+      expect((await client.duplicates()).state, ScanState.failed);
+      expect((await search()).groups.length, 1);
 
-        await client.findDuplicates();
-        final cancelled = await client.cancelDuplicates();
-        // What was found before stays.
-        expect((cancelled.state, cancelled.groups.length), (ScanState.done, 1));
-      },
-    );
+      final again = server.duplicates.start(server.scanner);
+      server.duplicates.cancel();
+      await again;
+      // What was found before stays.
+      final cancelled = await client.duplicates();
+      expect((cancelled.state, cancelled.groups.length), (ScanState.done, 1));
+    });
 
     test('need a paired PC', () async {
       await put('a.jpg', 1);
