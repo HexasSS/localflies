@@ -107,6 +107,11 @@ class PhoneState extends ChangeNotifier {
           'thumbnail',
           {'path': file, 'size': size},
         ),
+        details: (file) async =>
+            await _channel.invokeMapMethod<String, Object?>('details', {
+              'path': file,
+            }) ??
+            {},
         space: _space,
         paired: _paired,
         onChanged: _onServerChanged,
