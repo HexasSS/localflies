@@ -9,6 +9,12 @@ import 'browser.dart';
 import 'dialogs.dart';
 import 'pc_state.dart';
 
+/// Like [explain], for requests that older phone apps do not know.
+String explainOlderPhone(Object error) =>
+    error is FriendlyException && error.status == 404
+    ? 'The app on the phone is older than this one. Update it to use this page.'
+    : explain(error);
+
 /// The scan of the phone's storage, shared by the views that show its results.
 class PhoneScan extends ChangeNotifier {
   PhoneScan(this._state) {
@@ -41,10 +47,7 @@ class PhoneScan extends ChangeNotifier {
       }
     } catch (problem) {
       if (_disposed) return;
-      error = problem is FriendlyException && problem.status == 404
-          ? 'The app on the phone is older than this one. Update it to see '
-                'its storage.'
-          : explain(problem);
+      error = explainOlderPhone(problem);
     }
     notifyListeners();
   }

@@ -76,6 +76,8 @@ class _BrowserPageState extends State<BrowserPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
+        // With an action it would stay, and hold back every later message.
+        persist: false,
         action: showFolder
             ? SnackBarAction(
                 label: 'Open folder',
@@ -131,6 +133,11 @@ class _BrowserPageState extends State<BrowserPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+    // Here, messages appear above the bar instead of covering its buttons.
+    bottomNavigationBar: ListenableBuilder(
+      listenable: Listenable.merge([state, _selection]),
+      builder: (_, _) => _bottomBar(),
+    ),
     body: Row(
       children: [
         NavigationRail(
@@ -172,37 +179,23 @@ class _BrowserPageState extends State<BrowserPage> {
         ),
         const VerticalDivider(width: 1),
         Expanded(
-          child: Column(
+          child: IndexedStack(
+            index: _tab,
             children: [
-              Expanded(
-                child: IndexedStack(
-                  index: _tab,
-                  children: [
-                    PhotosView(state: state, selection: _selection),
-                    FilesView(state: state, selection: _selection),
-                    StorageView(
-                      state: state,
-                      selection: _selection,
-                      scan: _scan,
-                    ),
-                    CleanView(
-                      state: state,
-                      selection: _selection,
-                      scan: _scan,
-                      onOpenTrash: () => _open(_trashTab),
-                    ),
-                    // Built when opened, so that it is never out of date.
-                    if (_tab == _trashTab)
-                      TrashView(state: state)
-                    else
-                      const SizedBox.shrink(),
-                  ],
-                ),
+              PhotosView(state: state, selection: _selection),
+              FilesView(state: state, selection: _selection),
+              StorageView(state: state, selection: _selection, scan: _scan),
+              CleanView(
+                state: state,
+                selection: _selection,
+                scan: _scan,
+                onOpenTrash: () => _open(_trashTab),
               ),
-              ListenableBuilder(
-                listenable: Listenable.merge([state, _selection]),
-                builder: (_, _) => _bottomBar(),
-              ),
+              // Built when opened, so that it is never out of date.
+              if (_tab == _trashTab)
+                TrashView(state: state)
+              else
+                const SizedBox.shrink(),
             ],
           ),
         ),

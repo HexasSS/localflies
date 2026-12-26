@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import '../core/models.dart';
 import 'albums_view.dart';
 import 'browser.dart';
+import 'drag_drop.dart';
 import 'pc_state.dart';
 import 'thumbnail.dart';
+import 'video_view.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June', 'July', //
@@ -57,6 +59,9 @@ class _PhotosViewState extends State<PhotosView> {
   bool _complete = false;
   String? _error;
 
+  /// Why nothing shows although the phone lists files here.
+  String? _missing;
+
   /// A reload after a change failed, so what is shown is from before it.
   bool _stale = false;
 
@@ -82,6 +87,7 @@ class _PhotosViewState extends State<PhotosView> {
     _loading = false;
     _stale = false;
     _days.clear();
+    _missing = null;
     _seen.clear();
     _offset = 0;
     _complete = false;
@@ -98,7 +104,7 @@ class _PhotosViewState extends State<PhotosView> {
     final entries = <RemoteEntry>[];
     var complete = false;
     try {
-      while (!complete && entries.length < wanted) {
+      while (!complete && (entries.length < wanted || !entries.any(_isThere))) {
         final page = await widget.state.ask(
           (client) =>
               client.media(filter, offset: entries.length, limit: _pageSize),
@@ -122,6 +128,7 @@ class _PhotosViewState extends State<PhotosView> {
     }
     setState(() {
       _days.clear();
+      _missing = null;
       _seen.clear();
       _offset = entries.length;
       _complete = complete;
@@ -132,10 +139,21 @@ class _PhotosViewState extends State<PhotosView> {
     });
   }
 
+  /// The phone's index can still list files that are gone, without a path.
+  static bool _isThere(RemoteEntry entry) => entry.path.isNotEmpty;
+
   void _add(List<RemoteEntry> page) {
+    final missing = page.where((entry) => !_isThere(entry));
+    if (missing.isNotEmpty) {
+      _missing = missing.any((entry) => entry.size > 0)
+          ? 'These files are in a part of the phone that localfiles cannot '
+                'reach.'
+          : "The phone's photo list still has $_offset items here, but the "
+                'files are gone.';
+    }
     for (final entry in page) {
       // A new photo shifts the pages, so an entry can arrive twice.
-      if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
+      if (!_isThere(entry) || !_seen.add(entry.path)) continue;
       final taken = entry.taken ?? entry.modified ?? DateTime(1970);
       final day = DateTime(taken.year, taken.month, taken.day);
       (_days[day] ??= []).add(entry);
@@ -150,13 +168,17 @@ class _PhotosViewState extends State<PhotosView> {
       _error = null;
     });
     try {
-      final page = await widget.state.ask(
-        (client) => client.media(_filter, offset: _offset, limit: _pageSize),
-      );
-      if (!mounted || generation != _generation) return;
-      _offset += page.length;
-      _complete = page.length < _pageSize;
-      _add(page);
+      List<RemoteEntry> page;
+      do {
+        page = await widget.state.ask(
+          (client) => client.media(_filter, offset: _offset, limit: _pageSize),
+        );
+        if (!mounted || generation != _generation) return;
+        _offset += page.length;
+        _complete = page.length < _pageSize;
+        _add(page);
+        // A page with nothing to show would look like the end.
+      } while (!_complete && !page.any(_isThere));
     } catch (error) {
       if (generation == _generation) _error = explain(error);
     } finally {
@@ -306,6 +328,7 @@ class _PhotosViewState extends State<PhotosView> {
       return LoadError(
         message:
             _error ??
+            _missing ??
             switch (_kind) {
               MediaKind.all => 'There are no photos or videos here.',
               MediaKind.photos => 'There are no photos here.',
@@ -343,15 +366,20 @@ class _PhotosViewState extends State<PhotosView> {
                   crossAxisSpacing: 6,
                 ),
                 itemCount: entries.length,
-                itemBuilder: (context, index) => PhotoTile(
+                itemBuilder: (context, index) => DragOut(
                   state: widget.state,
                   selection: widget.selection,
                   entry: entries[index],
-                  onOpen: () => showViewer(
-                    context,
-                    widget.state,
-                    all,
-                    all.indexOf(entries[index]),
+                  child: PhotoTile(
+                    state: widget.state,
+                    selection: widget.selection,
+                    entry: entries[index],
+                    onOpen: () => showViewer(
+                      context,
+                      widget.state,
+                      all,
+                      all.indexOf(entries[index]),
+                    ),
                   ),
                 ),
               ),
@@ -518,10 +546,13 @@ class _ViewerState extends State<_Viewer> {
               const SizedBox(width: 8),
             ],
           ),
-          body: Column(
-            children: [
-              Expanded(
-                child: InteractiveViewer(
+          body: entry.isMovie
+              ? VideoView(
+                  key: ValueKey(entry.path),
+                  state: widget.state,
+                  entry: entry,
+                )
+              : InteractiveViewer(
                   maxScale: 6,
                   child: SizedBox.expand(
                     child: Image(
@@ -537,14 +568,6 @@ class _ViewerState extends State<_Viewer> {
                     ),
                   ),
                 ),
-              ),
-              if (entry.isMovie)
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('Copy this video to the computer to play it.'),
-                ),
-            ],
-          ),
         ),
       ),
     );

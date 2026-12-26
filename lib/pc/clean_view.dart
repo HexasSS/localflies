@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/cleaning.dart';
@@ -103,11 +101,11 @@ class _CleanViewState extends State<CleanView> {
     setState(() => _error = null);
     try {
       final (totals, list, trash) = await widget.state.ask(
-        (client) => (
-          client.cleanTotals(filter),
-          client.cleanFiles(group, filter),
-          client.listTrash(),
-        ).wait,
+        (client) async => (
+          await client.cleanTotals(filter),
+          await client.cleanFiles(group, filter),
+          await client.listTrash(),
+        ),
       );
       if (!mounted || request != _request) return;
       setState(() {
@@ -117,24 +115,14 @@ class _CleanViewState extends State<CleanView> {
       });
     } catch (error) {
       if (!mounted || request != _request) return;
-      final cause = error is ParallelWaitError
-          ? _firstError(error.errors)
-          : error;
-      if (cause is FriendlyException && cause.status == 409) {
+      if (error is FriendlyException && error.status == 409) {
         // The phone app was restarted and no longer has the scan.
         await widget.scan.refresh();
         return;
       }
-      setState(() => _error = explain(cause));
+      setState(() => _error = explainOlderPhone(error));
     }
   }
-
-  static Object _firstError(Object? errors) => switch (errors) {
-    (final AsyncError error, _, _) ||
-    (_, final AsyncError error, _) ||
-    (_, _, final AsyncError error) => error.error,
-    _ => Exception(),
-  };
 
   /// Shows something else. What was selected would be out of sight.
   void _show({CleanGroup? group, CleanFilter? filter}) {
@@ -284,8 +272,7 @@ class _CleanViewState extends State<CleanView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (note != null) Text(note),
-        if (list.total.files > list.files.length &&
-            list.files.length >= CleanList.most)
+        if (list.total.files > CleanList.most)
           Text(
             'These are the ${list.files.length} largest of '
             '${list.total.files} files. The next ones follow once these are '

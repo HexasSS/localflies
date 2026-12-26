@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/models.dart';
 import 'actions.dart';
 import 'browser.dart';
+import 'drag_drop.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
 import 'thumbnail.dart';
@@ -110,7 +111,16 @@ class _FilesViewState extends State<FilesView> {
           ],
         ),
       ),
-      Expanded(child: _content()),
+      Expanded(
+        child: DropIn(
+          label: 'Copy to ${_path.split('/').last}',
+          // The phone's storage as a whole is no place to put files.
+          onDrop: _path.isEmpty
+              ? null
+              : (paths) => copyToPhone(context, widget.state, paths, _path),
+          child: _content(),
+        ),
+      ),
     ],
   );
 
@@ -135,7 +145,14 @@ class _FilesViewState extends State<FilesView> {
     );
   }
 
-  Widget _row(RemoteEntry entry) => ListTile(
+  Widget _row(RemoteEntry entry) => DragOut(
+    state: widget.state,
+    selection: widget.selection,
+    entry: entry,
+    child: _tile(entry),
+  );
+
+  Widget _tile(RemoteEntry entry) => ListTile(
     selected: widget.selection.contains(entry),
     leading: Row(
       mainAxisSize: MainAxisSize.min,

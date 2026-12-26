@@ -49,7 +49,11 @@ Future<void> main(List<String> arguments) async {
           ),
       ];
     },
-    thumbnail: (file, size) => File(file).readAsBytes(),
+    // A whole video is no preview, and may not fit in memory.
+    thumbnail: (file, size) async =>
+        RemoteEntry(path: file, isFolder: false).isMovie
+        ? null
+        : await File(file).readAsBytes(),
     space: () async => {
       'Internal storage': (total: 16000000000, free: 2000000000),
     },
