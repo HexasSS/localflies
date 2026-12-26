@@ -7,6 +7,7 @@ import 'package:collection/collection.dart';
 
 import 'cleaning.dart';
 import 'file_search.dart';
+import 'file_transfer.dart';
 import 'identity.dart';
 import 'connection_retry.dart';
 import 'duplicates.dart';
@@ -280,6 +281,9 @@ class PcClient {
 
   final PairedPhone phone;
   final _PinnedClient _client;
+
+  /// For the content of files. It connects on its own when it is first used.
+  late final transfer = FileTransfer(phone);
 
   Map<String, String> get _auth => {
     HttpHeaders.authorizationHeader: 'Bearer ${phone.token}',
@@ -640,5 +644,8 @@ class PcClient {
     timeout: const Duration(seconds: 5),
   );
 
-  void close() => _client.close();
+  void close() {
+    _client.close();
+    transfer.close();
+  }
 }

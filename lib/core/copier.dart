@@ -299,35 +299,24 @@ class Copier implements RunningCopy {
     if (offset == entry.size && offset > 0) return part;
     if (offset > entry.size) offset = 0;
 
-    final response = await client.openFile(
-      entry.path,
-      offset: offset,
-      etag: expected,
-    );
-    if (response.statusCode != HttpStatus.partialContent) offset = 0;
-    final total = offset + response.contentLength;
-    final etag = response.headers.value(HttpHeaders.etagHeader);
-
-    final file = await part.open(
-      mode: offset > 0 ? FileMode.append : FileMode.write,
-    );
-    var written = offset;
+    final String? etag;
     try {
-      await for (final chunk in response.timeout(bodyTimeout)) {
-        _connection.checkCancelled();
-        await file.writeFrom(chunk);
-        written += chunk.length;
-        _connection.bytesMoved += chunk.length;
-        progress.bytesDone = start + written;
-        _report();
-      }
-      await file.flush();
+      etag = await client.transfer.download(
+        entry.path,
+        part,
+        offset: offset,
+        etag: expected,
+        stop: _connection.whenCancelled,
+        onMoved: (bytes, position) {
+          _connection.bytesMoved += bytes;
+          progress.bytesDone = start + position;
+          _report();
+        },
+      );
     } finally {
-      await file.close();
       // Nobody will continue a cancelled copy, so it must not take up space.
-      if (_connection.isCancelled) await part.delete();
+      if (_connection.isCancelled && await part.exists()) await part.delete();
     }
-    if (written != total) throw const SocketException('Copy was cut short');
     if (etag != expected) {
       if (refuseChanged) {
         await part.delete();
