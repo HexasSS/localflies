@@ -1,0 +1,271 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'identity.dart';
+import 'models.dart';
+import 'pairing.dart';
+
+/// What the PC remembers about a paired phone.
+class PairedPhone {
+  const PairedPhone({
+    required this.fingerprint,
+    required this.name,
+    required this.token,
+    required this.host,
+    required this.port,
+  });
+
+  factory PairedPhone.fromJson(Map<String, dynamic> json) => PairedPhone(
+    fingerprint: json['fingerprint'] as String,
+    name: json['name'] as String,
+    token: json['token'] as String,
+    host: json['host'] as String,
+    port: json['port'] as int,
+  );
+
+  final String fingerprint;
+  final String name;
+  final String token;
+  final String host;
+  final int port;
+
+  PairedPhone at(String host, int port) => PairedPhone(
+    fingerprint: fingerprint,
+    name: name,
+    token: token,
+    host: host,
+    port: port,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'fingerprint': fingerprint,
+    'name': name,
+    'token': token,
+    'host': host,
+    'port': port,
+  };
+}
+
+/// An HTTPS client that only talks to one certificate. Self-signed
+/// certificates never pass normal validation, so every handshake reaches the
+/// callback below and is compared with the remembered fingerprint.
+class _PinnedClient {
+  _PinnedClient(this.host, this.port, this.fingerprint) {
+    _http = HttpClient(context: SecurityContext(withTrustedRoots: false))
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..idleTimeout = const Duration(seconds: 20)
+      ..maxConnectionsPerHost = 8
+      ..findProxy = ((_) => 'DIRECT')
+      ..badCertificateCallback = (certificate, _, _) {
+        final seen = sha256Hex(certificate.der);
+        fingerprint ??= seen;
+        return fingerprint == seen;
+      };
+  }
+
+  final String host;
+  final int port;
+
+  /// Null only before the first connection of a new pairing.
+  String? fingerprint;
+  late final HttpClient _http;
+
+  Future<HttpClientResponse> send(
+    String method,
+    String path, {
+    Map<String, String> query = const {},
+    Map<String, String> headers = const {},
+    Object? body,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final uri = Uri(
+      scheme: 'https',
+      host: host,
+      port: port,
+      path: path,
+      queryParameters: query.isEmpty ? null : query,
+    );
+    try {
+      final request = await _http.openUrl(method, uri);
+      request.followRedirects = false;
+      headers.forEach(request.headers.set);
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final response = await request.close().timeout(timeout);
+      if (response.statusCode >= 300) {
+        final text = await utf8.decodeStream(response);
+        String message;
+        try {
+          message = (jsonDecode(text) as Map)['error'] as String;
+        } catch (_) {
+          message = 'The phone refused the request.';
+        }
+        throw FriendlyException(message, status: response.statusCode);
+      }
+      return response;
+    } on HandshakeException {
+      throw const FriendlyException(
+        'This is not the phone you paired with, so the connection was stopped.',
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> json(
+    String method,
+    String path, {
+    Map<String, String> query = const {},
+    Map<String, String> headers = const {},
+    Object? body,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final response = await send(
+      method,
+      path,
+      query: query,
+      headers: headers,
+      body: body,
+      timeout: timeout,
+    );
+    return jsonDecode(await utf8.decodeStream(response))
+        as Map<String, dynamic>;
+  }
+
+  void close() => _http.close(force: true);
+}
+
+/// One attempt to pair. Show [code], and call [finish] once the person says it
+/// matches the phone.
+class PairingAttempt {
+  PairingAttempt._(this._client, this.code, this._session);
+
+  static Future<PairingAttempt> start({
+    required String host,
+    required int port,
+    required String pcName,
+  }) async {
+    final client = _PinnedClient(host, port, null);
+    try {
+      final pcNonce = randomToken();
+      final started = await client.json(
+        'POST',
+        '/v1/pair/start',
+        body: {'commitment': pairingCommitment(pcNonce), 'name': pcName},
+      );
+      final session = started['session'] as String;
+      await client.json(
+        'POST',
+        '/v1/pair/reveal',
+        body: {'session': session, 'nonce': pcNonce},
+      );
+      return PairingAttempt._(
+        client,
+        pairingCode(
+          phoneFingerprint: client.fingerprint!,
+          pcNonce: pcNonce,
+          phoneNonce: started['nonce'] as String,
+        ),
+        session,
+      );
+    } catch (_) {
+      client.close();
+      rethrow;
+    }
+  }
+
+  final _PinnedClient _client;
+  final String _session;
+  final String code;
+
+  /// Waits for the person to accept on the phone.
+  late final Future<PairedPhone> accepted = _wait();
+
+  Future<PairedPhone> _wait() async {
+    try {
+      final result = await _client.json(
+        'GET',
+        '/v1/pair/result',
+        query: {'session': _session},
+        timeout: const Duration(minutes: 3),
+      );
+      return PairedPhone(
+        fingerprint: _client.fingerprint!,
+        name: result['name'] as String,
+        token: result['token'] as String,
+        host: _client.host,
+        port: _client.port,
+      );
+    } finally {
+      _client.close();
+    }
+  }
+
+  void cancel() => _client.close();
+}
+
+/// Reads files from a paired phone.
+class PcClient {
+  PcClient(this.phone)
+    : _client = _PinnedClient(phone.host, phone.port, phone.fingerprint);
+
+  final PairedPhone phone;
+  final _PinnedClient _client;
+
+  Map<String, String> get _auth => {
+    HttpHeaders.authorizationHeader: 'Bearer ${phone.token}',
+  };
+
+  /// Lists a folder, or the shared roots when [path] is empty.
+  Future<List<RemoteEntry>> list(String path) =>
+      _entries('/v1/list', {'path': path});
+
+  Future<List<RemoteEntry>> media({int offset = 0, int limit = 200}) =>
+      _entries('/v1/media', {'offset': '$offset', 'limit': '$limit'});
+
+  Future<List<RemoteEntry>> _entries(
+    String route,
+    Map<String, String> query,
+  ) async {
+    final json = await _client.json('GET', route, query: query, headers: _auth);
+    return [
+      for (final entry in json['entries'] as List)
+        RemoteEntry.fromJson(entry as Map<String, dynamic>),
+    ];
+  }
+
+  Future<Uint8List> thumbnail(String path, int size) async {
+    final response = await _client.send(
+      'GET',
+      '/v1/thumbnail',
+      query: {'path': path, 'size': '$size'},
+      headers: _auth,
+    );
+    final bytes = BytesBuilder(copy: false);
+    await response.forEach(bytes.add);
+    return bytes.takeBytes();
+  }
+
+  /// Opens a file, continuing from [offset] if it is still the version
+  /// identified by [etag].
+  Future<HttpClientResponse> openFile(
+    String path, {
+    int offset = 0,
+    String? etag,
+  }) => _client.send(
+    'GET',
+    '/v1/file',
+    query: {'path': path},
+    headers: {
+      ..._auth,
+      if (offset > 0 && etag != null) ...{
+        HttpHeaders.rangeHeader: 'bytes=$offset-',
+        HttpHeaders.ifRangeHeader: etag,
+      },
+    },
+  );
+
+  void close() => _client.close();
+}

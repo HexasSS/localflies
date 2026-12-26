@@ -1,0 +1,49 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'core/store.dart';
+import 'pc/pc_app.dart';
+import 'pc/pc_state.dart';
+import 'phone/phone_app.dart';
+import 'phone/phone_state.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final folder = (await getApplicationSupportDirectory()).path;
+  final Widget home;
+  if (Platform.isAndroid) {
+    final state = PhoneState(JsonStore(folder, 'phone.json'));
+    await state.load();
+    home = PhoneHome(state: state);
+  } else {
+    final state = PcState(JsonStore(folder, 'pc.json'));
+    await state.load();
+    home = PcHome(state: state);
+  }
+  runApp(LocalFilesApp(home: home));
+}
+
+class LocalFilesApp extends StatelessWidget {
+  const LocalFilesApp({super.key, required this.home});
+
+  final Widget home;
+
+  @override
+  Widget build(BuildContext context) {
+    ThemeData theme(Brightness brightness) => ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF146B5C),
+        brightness: brightness,
+      ),
+    );
+    return MaterialApp(
+      title: 'localfiles',
+      debugShowCheckedModeBanner: false,
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      home: home,
+    );
+  }
+}

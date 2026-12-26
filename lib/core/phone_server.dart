@@ -1,0 +1,363 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'identity.dart';
+import 'models.dart';
+import 'pairing.dart';
+import 'shared_tree.dart';
+
+class PairedPc {
+  PairedPc({required this.name, required this.tokenHash, required this.added});
+
+  factory PairedPc.fromJson(Map<String, dynamic> json) => PairedPc(
+    name: json['name'] as String,
+    tokenHash: json['tokenHash'] as String,
+    added: DateTime.fromMillisecondsSinceEpoch(json['added'] as int),
+  );
+
+  final String name;
+
+  /// Only a hash is kept, so the stored file does not contain a usable token.
+  final String tokenHash;
+  final DateTime added;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'tokenHash': tokenHash,
+    'added': added.millisecondsSinceEpoch,
+  };
+}
+
+/// A pairing attempt whose code is showing on the phone.
+class PairingRequest {
+  PairingRequest._(this.id, this.pcName, this._commitment, this._phoneNonce);
+
+  final String id;
+  final String pcName;
+  final String _commitment;
+  final String _phoneNonce;
+  String? code;
+  final _answer = Completer<String?>();
+}
+
+/// Photos and videos, newest first.
+typedef MediaPage = Future<List<RemoteEntry>> Function(int offset, int limit);
+
+/// A JPEG no larger than [size] pixels on its long edge, or null.
+typedef Thumbnailer = Future<Uint8List?> Function(String file, int size);
+
+/// The HTTPS server that runs on the phone. It is read-only in this version.
+class PhoneServer {
+  PhoneServer({
+    required this.identity,
+    required this.deviceName,
+    required this.tree,
+    required this.media,
+    required this.thumbnail,
+    List<PairedPc> paired = const [],
+    this.onChanged,
+  }) : paired = [...paired];
+
+  static const pairingWindow = Duration(minutes: 2);
+
+  final Identity identity;
+  final String deviceName;
+  final SharedTree tree;
+  final MediaPage media;
+  final Thumbnailer thumbnail;
+  final List<PairedPc> paired;
+
+  /// Called when pairing state or the paired list changes.
+  final void Function()? onChanged;
+
+  PairingRequest? pairingRequest;
+
+  /// The last answered request, kept so that a PC that asks for the result
+  /// after the person has answered on the phone still gets it once.
+  PairingRequest? _answered;
+  DateTime? _pairingUntil;
+  Timer? _pairingTimer;
+  HttpServer? _server;
+
+  int get port => _server!.port;
+  bool get isRunning => _server != null;
+  bool get isPairingOpen => _pairingUntil?.isAfter(DateTime.now()) ?? false;
+
+  Future<void> start({int port = defaultPort, Object? address}) async {
+    final server = await HttpServer.bindSecure(
+      address ?? InternetAddress.anyIPv4,
+      port,
+      identity.serverContext(),
+    );
+    server.idleTimeout = const Duration(seconds: 60);
+    server.autoCompress = false;
+    _server = server;
+    // A failed handshake (a port scanner, a wrong certificate) arrives here as
+    // a stream error and must not stop the server.
+    server.listen(_handle, onError: (Object _) {});
+  }
+
+  Future<void> stop() async {
+    closePairing();
+    final server = _server;
+    _server = null;
+    await server?.close(force: true);
+  }
+
+  /// Lets one new PC ask to pair. Outside this window all requests to pair are
+  /// refused, so strangers on the network cannot make the phone prompt.
+  void openPairing() {
+    closePairing();
+    _answered = null;
+    _pairingUntil = DateTime.now().add(pairingWindow);
+    _pairingTimer = Timer(pairingWindow, closePairing);
+    onChanged?.call();
+  }
+
+  void closePairing() {
+    _pairingTimer?.cancel();
+    _pairingUntil = null;
+    final request = pairingRequest;
+    pairingRequest = null;
+    if (request != null && !request._answer.isCompleted) {
+      request._answer.complete(null);
+    }
+    onChanged?.call();
+  }
+
+  void acceptPairing() {
+    final request = pairingRequest;
+    if (request == null || request.code == null || !isPairingOpen) return;
+    final token = randomToken();
+    paired.add(
+      PairedPc(
+        name: request.pcName,
+        tokenHash: sha256Hex(utf8.encode(token)),
+        added: DateTime.now(),
+      ),
+    );
+    request._answer.complete(token);
+    _answered = request;
+    closePairing();
+  }
+
+  void removePc(PairedPc pc) {
+    paired.remove(pc);
+    onChanged?.call();
+  }
+
+  PairedPc? _authorize(HttpRequest request) {
+    final header = request.headers.value(HttpHeaders.authorizationHeader);
+    if (header == null || !header.startsWith('Bearer ')) return null;
+    final hash = sha256Hex(utf8.encode(header.substring(7)));
+    for (final pc in paired) {
+      if (pc.tokenHash == hash) return pc;
+    }
+    return null;
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    try {
+      await _route(request);
+    } on FriendlyException catch (error) {
+      await _reply(request, {'error': error.message}, error.status ?? 400);
+    } on FormatException {
+      await _reply(request, {'error': 'Bad request.'}, 400);
+    } catch (_) {
+      // Either the PC went away mid-reply or a file could not be read. The
+      // headers may already be out, so cutting the connection is the only way
+      // to tell the PC that the reply is incomplete.
+      try {
+        await _reply(request, {'error': 'The phone could not do that.'}, 500);
+      } catch (_) {
+        (await request.response.detachSocket(writeHeaders: false)).destroy();
+      }
+    }
+  }
+
+  Future<void> _route(HttpRequest request) async {
+    final query = request.uri.queryParameters;
+    final route = '${request.method} ${request.uri.path}';
+    switch (route) {
+      case 'POST /v1/pair/start':
+        return _reply(request, _startPairing(await _readBody(request)));
+      case 'POST /v1/pair/reveal':
+        return _reply(request, _revealPairing(await _readBody(request)));
+      case 'GET /v1/pair/result':
+        final answered = _answered;
+        final pairing = answered != null && answered.id == query['session']
+            ? answered
+            : _pairingById(query['session']);
+        final token = await pairing._answer.future;
+        if (identical(_answered, pairing)) _answered = null;
+        if (token == null) {
+          throw const FriendlyException(
+            'Pairing was declined or timed out on the phone.',
+            status: 403,
+          );
+        }
+        return _reply(request, {'token': token, 'name': deviceName});
+    }
+
+    final pc = _authorize(request);
+    if (pc == null) {
+      throw const FriendlyException(
+        'This computer is not paired with the phone.',
+        status: 401,
+      );
+    }
+    switch (route) {
+      case 'GET /v1/list':
+        final path = query['path'] ?? '';
+        final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
+        return _reply(request, {'entries': entries});
+      case 'GET /v1/media':
+        final offset = max(0, int.parse(query['offset'] ?? '0'));
+        final limit = int.parse(query['limit'] ?? '200').clamp(1, 500);
+        return _reply(request, {'entries': await media(offset, limit)});
+      case 'GET /v1/thumbnail':
+        final size = int.parse(query['size'] ?? '256').clamp(64, 2048);
+        final file = await tree.resolve(query['path'] ?? '');
+        final bytes = await thumbnail(file, size);
+        if (bytes == null) {
+          throw const FriendlyException('No preview.', status: 404);
+        }
+        request.response.headers.contentType = ContentType('image', 'jpeg');
+        request.response.contentLength = bytes.length;
+        request.response.add(bytes);
+        await request.response.close();
+        return;
+      case 'GET /v1/file':
+        return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
+    }
+    throw const FriendlyException('Not found.', status: 404);
+  }
+
+  Map<String, dynamic> _startPairing(Map<String, dynamic> body) {
+    if (!isPairingOpen) {
+      throw const FriendlyException(
+        'Tap "Pair a computer" on the phone first.',
+        status: 403,
+      );
+    }
+    if (pairingRequest != null) {
+      throw const FriendlyException(
+        'The phone is already pairing. Cancel there and try again.',
+        status: 409,
+      );
+    }
+    final commitment = body['commitment'];
+    final name = body['name'];
+    if (commitment is! String || commitment.length != 64 || name is! String) {
+      throw const FormatException();
+    }
+    final cleanName = name.replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '').trim();
+    final request = PairingRequest._(
+      randomToken(),
+      cleanName.isEmpty
+          ? 'Computer'
+          : String.fromCharCodes(cleanName.runes.take(40)),
+      commitment,
+      randomToken(),
+    );
+    pairingRequest = request;
+    return {'session': request.id, 'nonce': request._phoneNonce};
+  }
+
+  Map<String, dynamic> _revealPairing(Map<String, dynamic> body) {
+    final request = _pairingById(body['session']);
+    final nonce = body['nonce'];
+    if (nonce is! String ||
+        request.code != null ||
+        pairingCommitment(nonce) != request._commitment) {
+      closePairing();
+      throw const FriendlyException('Pairing failed. Try again.', status: 403);
+    }
+    request.code = pairingCode(
+      phoneFingerprint: identity.fingerprint,
+      pcNonce: nonce,
+      phoneNonce: request._phoneNonce,
+    );
+    onChanged?.call();
+    return {'ok': true};
+  }
+
+  PairingRequest _pairingById(Object? id) {
+    final request = pairingRequest;
+    if (request == null || request.id != id) {
+      throw const FriendlyException(
+        'Pairing was declined or timed out on the phone.',
+        status: 403,
+      );
+    }
+    return request;
+  }
+
+  Future<void> _sendFile(HttpRequest request, String path, PairedPc pc) async {
+    final file = File(path);
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file) {
+      throw const FriendlyException('That is not a file.', status: 400);
+    }
+    final etag = '"${stat.size}-${stat.modified.millisecondsSinceEpoch}"';
+    final response = request.response;
+    response.headers
+      ..contentType = ContentType.binary
+      ..set(HttpHeaders.etagHeader, etag)
+      ..set(HttpHeaders.acceptRangesHeader, 'bytes');
+
+    var start = 0;
+    final range = RegExp(r'^bytes=(\d+)-$')
+        .firstMatch(request.headers.value(HttpHeaders.rangeHeader) ?? '');
+    if (range != null &&
+        request.headers.value(HttpHeaders.ifRangeHeader) == etag) {
+      final wanted = int.parse(range[1]!);
+      if (wanted < stat.size) {
+        start = wanted;
+        response.statusCode = HttpStatus.partialContent;
+        response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-${stat.size - 1}/${stat.size}',
+        );
+      }
+    }
+    response.contentLength = stat.size - start;
+    await response.addStream(
+      file.openRead(start, stat.size).map((chunk) {
+        if (!paired.contains(pc)) {
+          throw const SocketException('This computer was removed');
+        }
+        return chunk;
+      }),
+    );
+    await response.close();
+  }
+
+  Future<Map<String, dynamic>> _readBody(HttpRequest request) async {
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in request.timeout(const Duration(seconds: 10))) {
+      bytes.add(chunk);
+      if (bytes.length > 4096) throw const FormatException();
+    }
+    final body = jsonDecode(utf8.decode(bytes.takeBytes()));
+    if (body is! Map<String, dynamic>) throw const FormatException();
+    return body;
+  }
+
+  Future<void> _reply(
+    HttpRequest request,
+    Map<String, dynamic> body, [
+    int status = 200,
+  ]) async {
+    final bytes = utf8.encode(jsonEncode(body));
+    request.response
+      ..statusCode = status
+      ..headers.contentType = ContentType.json
+      ..contentLength = bytes.length
+      ..add(bytes);
+    await request.response.close();
+  }
+}

@@ -1,0 +1,196 @@
+package dev.localfiles.localfiles
+
+import android.annotation.SuppressLint
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.media.ThumbnailUtils
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.storage.StorageManager
+import android.provider.MediaStore
+import android.provider.MediaStore.Files.FileColumns
+import android.provider.Settings
+import android.util.Size
+import android.webkit.MimeTypeMap
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+import kotlin.math.max
+
+/** The Android features that the Dart code needs. */
+@SuppressLint("StaticFieldLeak") // Holds the application context only.
+object PhoneBridge {
+    private val main = Handler(Looper.getMainLooper())
+    private val workers = Executors.newFixedThreadPool(4)
+    private lateinit var context: Context
+    private var channel: MethodChannel? = null
+
+    fun attach(applicationContext: Context, engine: FlutterEngine) {
+        context = applicationContext
+        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "localfiles/phone").also {
+            it.setMethodCallHandler(::onCall)
+        }
+    }
+
+    fun stopRequested() {
+        channel?.invokeMethod("stopRequested", null)
+    }
+
+    private fun onCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "deviceName" -> result.success(deviceName())
+            "hasFileAccess" -> result.success(Environment.isExternalStorageManager())
+            "askFileAccess" -> {
+                openSettings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                result.success(null)
+            }
+            "isBatteryUnrestricted" -> result.success(
+                context.getSystemService(PowerManager::class.java)
+                    .isIgnoringBatteryOptimizations(context.packageName),
+            )
+            "askBatteryUnrestricted" -> {
+                openSettings(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                result.success(null)
+            }
+            "roots" -> result.success(roots())
+            "startService" -> attempt(result) { ShareService.start(context) }
+            "stopService" -> attempt(result) { ShareService.stop(context) }
+            "media" -> background(result) {
+                media(call.argument<Int>("offset")!!, call.argument<Int>("limit")!!)
+            }
+            "thumbnail" -> background(result) {
+                thumbnail(File(call.argument<String>("path")!!), call.argument<Int>("size")!!)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun attempt(result: MethodChannel.Result, work: () -> Unit) {
+        try {
+            work()
+            result.success(null)
+        } catch (error: Exception) {
+            result.error("failed", error.message, null)
+        }
+    }
+
+    private fun background(result: MethodChannel.Result, work: () -> Any?) {
+        workers.execute {
+            val answer = runCatching(work)
+            main.post {
+                answer.fold(
+                    { result.success(it) },
+                    { result.error("failed", it.message, null) },
+                )
+            }
+        }
+    }
+
+    private fun deviceName(): String =
+        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+            ?: Build.MODEL
+
+    private fun openSettings(action: String) {
+        val intent = Intent(action, Uri.parse("package:${context.packageName}"))
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    private fun roots(): Map<String, String> {
+        val roots = linkedMapOf<String, String>()
+        for (volume in context.getSystemService(StorageManager::class.java).storageVolumes) {
+            val directory = volume.directory ?: continue
+            if (volume.state != Environment.MEDIA_MOUNTED) continue
+            val label = if (volume.isPrimary) {
+                "Internal storage"
+            } else {
+                volume.getDescription(context).replace('/', ' ').replace('\\', ' ')
+            }
+            var name = label
+            var number = 2
+            while (name in roots) name = "$label ${number++}"
+            roots[name] = directory.path
+        }
+        return roots
+    }
+
+    /** Photos and videos of all volumes, newest first. */
+    private fun media(offset: Int, limit: Int): List<Map<String, Any?>> {
+        val columns = arrayOf(
+            FileColumns.DATA,
+            FileColumns.MEDIA_TYPE,
+            FileColumns.DATE_TAKEN,
+            FileColumns.DATE_MODIFIED,
+        )
+        val arguments = Bundle().apply {
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SELECTION,
+                "${FileColumns.MEDIA_TYPE} IN " +
+                    "(${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})",
+            )
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                "COALESCE(${FileColumns.DATE_TAKEN}, ${FileColumns.DATE_MODIFIED} * 1000) DESC, " +
+                    "${FileColumns._ID} DESC",
+            )
+            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+            putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+        }
+        val found = mutableListOf<Map<String, Any?>>()
+        context.contentResolver.query(
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+            columns,
+            arguments,
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val path = cursor.getString(0) ?: continue
+                val taken = if (cursor.isNull(2)) cursor.getLong(3) * 1000 else cursor.getLong(2)
+                found += mapOf(
+                    "path" to path,
+                    "video" to (cursor.getInt(1) == FileColumns.MEDIA_TYPE_VIDEO),
+                    "taken" to taken,
+                )
+            }
+        }
+        return found
+    }
+
+    private fun thumbnail(file: File, size: Int): ByteArray? {
+        val type = MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(file.extension.lowercase()) ?: return null
+        val bitmap = when {
+            type.startsWith("image/") -> ImageDecoder.decodeBitmap(
+                ImageDecoder.createSource(file),
+            ) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val longest = max(info.size.width, info.size.height)
+                if (longest > size) {
+                    val scale = size.toDouble() / longest
+                    decoder.setTargetSize(
+                        max(1, (info.size.width * scale).toInt()),
+                        max(1, (info.size.height * scale).toInt()),
+                    )
+                }
+            }
+            type.startsWith("video/") ->
+                ThumbnailUtils.createVideoThumbnail(file, Size(size, size), null)
+            else -> return null
+        }
+        return ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            bitmap.recycle()
+            out.toByteArray()
+        }
+    }
+}

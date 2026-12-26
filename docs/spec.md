@@ -1,0 +1,48 @@
+# First version
+
+The Windows app shows the phone's photos and files over home Wi-Fi and lets you
+organize them there, with no cable or cloud.
+
+| Area | In the first version | Later |
+| --- | --- | --- |
+| View | Folders, a photo and video grid by date, thumbnails, image preview | Video streaming, search |
+| Copy | Phone to PC and PC to phone, several files at once | Automatic backup |
+| Organize | New folder, move, rename, delete to a restorable trash folder | Duplicate finder, bulk rename |
+| Devices | One phone, one PC, same network | Several devices, access away from home |
+
+## Build order
+
+1. **Read-only browsing.** Pair, browse folders and photos, copy to the PC. Done
+   when a phone photo opens on the PC.
+2. **Organizing.** Copy to the phone, new folder, move, rename, delete, restore.
+3. **Real-device testing.** Large folders, dropped Wi-Fi, locked phone, then an
+   APK and a Windows installer.
+
+## Roles
+
+The phone runs an HTTPS server on port 45655. The PC is the client. The PC finds
+the phone with a UDP question (port 45654, multicast and broadcast) or by a typed
+address. Answers to that question are not trusted.
+
+## Pairing and safety
+
+1. The phone accepts one pairing request, and only for two minutes after someone
+   taps "Pair a computer".
+2. Both screens show a six-digit code computed from the phone's certificate and
+   random numbers from both sides. The PC commits to its number before it sees the
+   phone's, so an impostor cannot search for a matching code. Both sides confirm.
+3. The PC remembers the phone's certificate and refuses any other. The phone gives
+   the PC a random 256-bit key and keeps only its hash. Every request carries it.
+4. Removing a PC on the phone ends its access at once, including running copies.
+5. Only paths inside the shared storage are served, after links are resolved.
+6. Copies never overwrite a file without asking. Interrupted copies continue, and
+   an incomplete file never has the final name.
+7. Sharing runs only while switched on, with a visible notification.
+
+## Android limits
+
+- "All files access" is needed. Other apps' folders in `Android/data` stay closed.
+- The app targets Android 16. Targeting Android 17 requires asking for the local
+  network permission.
+- Phone makers may stop background apps. The app asks to be exempt from battery
+  optimization.

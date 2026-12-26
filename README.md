@@ -1,0 +1,46 @@
+# localfiles
+
+Browse the photos and files on your Android phone from a Windows PC, over your
+own Wi-Fi. No cable, no cloud, no account.
+
+It borrows its approach to finding devices and encrypting traffic from
+[LocalSend](https://github.com/localsend/localsend), but it is a separate app
+and does not exchange files with LocalSend.
+
+## Status
+
+| Step | What | State |
+| --- | --- | --- |
+| 1 | [Specification](docs/spec.md) | Done |
+| 2 | Pair, browse photos and folders, copy to the PC | Being tested |
+| 3 | Copy to the phone, new folder, move, rename, delete and restore | Not started |
+| 4 | Testing on a real phone and PC, installer | Not started |
+
+## Use it
+
+1. Start localfiles on the phone, allow file access, and turn on sharing.
+2. Tap **Pair a computer** on the phone.
+3. Start localfiles on the PC and choose the phone.
+4. Compare the six-digit code on both screens and confirm on both.
+
+Windows may ask to allow localfiles on private networks. Allow it.
+
+## Build it
+
+Install [Flutter](https://docs.flutter.dev/get-started/install) 3.50, then:
+
+```
+flutter pub get
+flutter test             # all automated tests
+flutter build apk        # the phone app (needs the Android SDK)
+flutter build windows    # the PC app (only on Windows)
+```
+
+GitHub also builds both apps on every push. Open the **Actions** tab, choose a
+run, and download them under **Artifacts**.
+
+To try the PC app without a phone, share a folder on the same computer:
+
+```
+dart run tool/fake_phone.dart path/to/some/folder
+```

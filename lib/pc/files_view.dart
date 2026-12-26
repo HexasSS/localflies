@@ -1,0 +1,169 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/models.dart';
+import 'browser.dart';
+import 'pc_state.dart';
+import 'photos_view.dart';
+import 'thumbnail.dart';
+
+/// Walks through the phone's folders.
+class FilesView extends StatefulWidget {
+  const FilesView({super.key, required this.state, required this.selection});
+
+  final PcState state;
+  final Selection selection;
+
+  @override
+  State<FilesView> createState() => _FilesViewState();
+}
+
+class _FilesViewState extends State<FilesView> {
+  String _path = '';
+  List<RemoteEntry>? _entries;
+  String? _error;
+  int _request = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _open('');
+  }
+
+  Future<void> _open(String path) async {
+    final request = ++_request;
+    if (path != _path) widget.selection.clear();
+    setState(() {
+      _path = path;
+      _entries = null;
+      _error = null;
+    });
+    try {
+      final entries = await widget.state.ask((client) => client.list(path));
+      // Ignore a slow answer for a folder the person already left.
+      if (!mounted || request != _request) return;
+      setState(() {
+        _entries = [
+          for (final entry in entries)
+            if (!entry.name.startsWith('.')) entry,
+        ];
+      });
+    } catch (error) {
+      if (!mounted || request != _request) return;
+      setState(() => _error = explain(error));
+    }
+  }
+
+  void _tap(RemoteEntry entry) {
+    if (entry.isFolder) {
+      _open(entry.path);
+    } else if (entry.isPicture || entry.isMovie) {
+      final viewable = [
+        for (final other in _entries!)
+          if (other.isPicture || other.isMovie) other,
+      ];
+      showViewer(context, widget.state, viewable, viewable.indexOf(entry));
+    } else {
+      widget.selection.toggle(entry);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Row(
+          children: [
+            Expanded(child: Wrap(children: _breadcrumbs())),
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: () => _open(_path),
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+      ),
+      Expanded(child: _content()),
+    ],
+  );
+
+  List<Widget> _breadcrumbs() {
+    final parts = _path.isEmpty ? <String>[] : _path.split('/');
+    return [
+      TextButton(onPressed: () => _open(''), child: const Text('Phone')),
+      for (var i = 0; i < parts.length; i++) ...[
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Icon(Icons.chevron_right, size: 18),
+        ),
+        TextButton(
+          onPressed: () => _open(parts.take(i + 1).join('/')),
+          child: Text(parts[i]),
+        ),
+      ],
+    ];
+  }
+
+  Widget _content() {
+    if (_error case final error?) {
+      return LoadError(message: error, onRetry: () => _open(_path));
+    }
+    final entries = _entries;
+    if (entries == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (entries.isEmpty) {
+      return const Center(child: Text('This folder is empty.'));
+    }
+    return ListenableBuilder(
+      listenable: widget.selection,
+      builder: (context, _) => ListView.builder(
+        itemExtent: 56,
+        itemCount: entries.length,
+        itemBuilder: (context, index) => _row(entries[index]),
+      ),
+    );
+  }
+
+  Widget _row(RemoteEntry entry) => ListTile(
+    selected: widget.selection.contains(entry),
+    leading: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // The phone's storage as a whole is not offered as one selection.
+        if (_path.isNotEmpty)
+          Checkbox(
+            semanticLabel: 'Select ${entry.name}',
+            value: widget.selection.contains(entry),
+            onChanged: (_) => widget.selection.toggle(entry),
+          ),
+        const SizedBox(width: 8),
+        SizedBox.square(
+          dimension: 40,
+          child: entry.isPicture || entry.isMovie
+              ? ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Thumbnail(state: widget.state, entry: entry),
+                )
+              : Icon(
+                  entry.isFolder
+                      ? Icons.folder
+                      : Icons.insert_drive_file_outlined,
+                ),
+        ),
+      ],
+    ),
+    title: Text(entry.name, overflow: TextOverflow.ellipsis),
+    trailing: entry.isFolder ? null : Text(_details(entry)),
+    onTap: () => _tap(entry),
+  );
+
+  static String _details(RemoteEntry entry) {
+    final date = entry.modified;
+    if (date == null) return formatSize(entry.size);
+    String two(int value) => '$value'.padLeft(2, '0');
+    return '${formatSize(entry.size)}    '
+        '${date.year}-${two(date.month)}-${two(date.day)}';
+  }
+}

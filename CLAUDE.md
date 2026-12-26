@@ -1,0 +1,31 @@
+# localfiles
+
+Android phone app (server) and Windows app (client) from one Flutter codebase.
+The behaviour is defined in docs/spec.md. Update it when behaviour changes.
+
+## Commands
+
+- `flutter analyze` must report no issues
+- `flutter test` runs everything; `flutter test --name '<text>'` runs a part
+- `dart run tool/fake_phone.dart <folder>` stands in for a phone
+- `flutter build windows` works only on Windows, `flutter build apk` needs the
+  Android SDK. CI does both.
+
+## Layout
+
+- `lib/core/` protocol, security, copying. No Flutter imports, so it runs in
+  plain Dart and in tests.
+- `lib/phone/` and `lib/pc/` screens and state
+- `android/app/src/main/kotlin/` what Dart cannot do: photo index, previews,
+  background service
+
+## Rules
+
+- Every request except pairing goes through `_authorize`, and every path from
+  the network through `SharedTree.resolve`. Never build a path another way.
+- The PC checks the phone's certificate fingerprint before it sends anything.
+- Never overwrite or delete a file without asking the person.
+- Copies go to a `.part` file that is renamed only when complete.
+- Changes to pairing, access or copying need a test in `test/core_test.dart`.
+- UI imports `package:material_ui/material_ui.dart`, not
+  `package:flutter/material.dart`.
