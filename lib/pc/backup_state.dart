@@ -156,9 +156,11 @@ class BackupState extends ChangeNotifier {
   }
 
   /// Looks at all photos now.
-  Future<void> runNow() {
+  Future<void> runNow() async {
+    // A round that is only saving its result would not look again.
+    if (_running == null) await _round;
     _nextFull = DateTime(0);
-    return _start();
+    await _start();
   }
 
   Future<void> _start() => _round ??= _run().whenComplete(() => _round = null);

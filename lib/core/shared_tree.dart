@@ -55,6 +55,18 @@ class SharedTree {
     return real;
   }
 
+  /// Whether a file that was listed before is still there, as it was then.
+  Future<bool> isUnchanged(RemoteEntry file) async {
+    try {
+      final stat = await FileStat.stat(await resolve(file.path));
+      return stat.type == FileSystemEntityType.file &&
+          stat.size == file.size &&
+          stat.modified == file.modified;
+    } on FriendlyException {
+      return false;
+    }
+  }
+
   /// Where [name] is, or would be, inside [remoteFolder]. Unlike [resolve] it
   /// does not follow a link at the end, so changes hit the link's name only.
   Future<String> resolveChild(String remoteFolder, String name) async {
