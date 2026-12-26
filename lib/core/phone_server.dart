@@ -10,6 +10,7 @@ import 'pairing.dart';
 import 'pc_client.dart' show bodyTimeout;
 import 'phone_changes.dart';
 import 'shared_tree.dart';
+import 'storage_scan.dart';
 
 class PairedPc {
   PairedPc({required this.name, required this.tokenHash, required this.added});
@@ -67,12 +68,14 @@ class PhoneServer {
     required this.media,
     required this.albums,
     required this.thumbnail,
+    this.space,
     List<PairedPc> paired = const [],
     this.onChanged,
     this.onFilesChanged,
     this.collectWindow = pairingWindow,
     this.indexWait = const Duration(seconds: 5),
-  }) : paired = [...paired];
+  }) : paired = [...paired],
+       scanner = StorageScanner(tree.roots);
 
   static const pairingWindow = Duration(minutes: 2);
 
@@ -95,6 +98,10 @@ class PhoneServer {
 
   final _indexing = <Future<void>>{};
   final Thumbnailer thumbnail;
+
+  /// The size of each shared storage by root name, if the phone can tell.
+  final Future<Map<String, VolumeSpace>> Function()? space;
+  final StorageScanner scanner;
   final List<PairedPc> paired;
 
   /// How long a PC may take to collect its key after the phone accepted.
@@ -135,6 +142,7 @@ class PhoneServer {
   Future<void> stop() async {
     closePairing();
     _dropUncollected();
+    scanner.cancel();
     final server = _server;
     _server = null;
     await server?.close(force: true);
@@ -288,6 +296,23 @@ class PhoneServer {
         request.response.add(bytes);
         await request.response.close();
         return;
+      case 'GET /v1/storage/status':
+        return _reply(request, (await _storageStatus()).toJson());
+      case 'POST /v1/storage/scan':
+        await scanner.start();
+        return _reply(request, (await _storageStatus()).toJson());
+      case 'POST /v1/storage/cancel':
+        scanner.cancel();
+        return _reply(request, (await _storageStatus()).toJson());
+      case 'GET /v1/storage/folder':
+        return _reply(request, {
+          'entries': await _storageFolder(query['path'] ?? ''),
+        });
+      case 'GET /v1/storage/largest':
+        final name = query['kind'];
+        final kind = FileKind.values.asNameMap()[name];
+        if (name != null && kind == null) throw const FormatException();
+        return _reply(request, {'entries': _scanned().largest(kind)});
       case 'GET /v1/file':
         return _sendFile(request, await tree.resolve(query['path'] ?? ''), pc);
     }
@@ -392,6 +417,51 @@ class PhoneServer {
         return _replyChanged(request, {'path': path});
     }
     throw const FriendlyException('Not found.', status: 404);
+  }
+
+  Future<StorageStatus> _storageStatus() async => StorageStatus(
+    state: scanner.state,
+    files: scanner.files,
+    bytes: scanner.bytes,
+    finished: scanner.finished,
+    volumes: await space?.call() ?? const {},
+    scanned: {
+      if (scanner.result case final result?)
+        for (final root in tree.roots.keys) root: result.folders[root]!.bytes,
+    },
+    trash: scanner.result?.trash ?? const {},
+    kinds: scanner.result?.kinds ?? const {},
+  );
+
+  ScanResult _scanned() =>
+      scanner.result ??
+      (throw const FriendlyException('Scan the phone first.', status: 409));
+
+  /// The items in a folder, largest first. Files are read now, folder sizes
+  /// come from the last scan.
+  Future<List<StorageEntry>> _storageFolder(String path) async {
+    final folders = _scanned().folders;
+    if (folders[path]?.closed ?? false) {
+      // Android may list it as empty, which would be wrong to pass on.
+      throw const FriendlyException(
+        'Android does not allow this folder to be opened.',
+        status: 403,
+      );
+    }
+    final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
+    return [
+      for (final entry in entries)
+        if (entry.isFolder)
+          StorageEntry(
+            entry: entry,
+            bytes: folders[entry.path]?.bytes ?? 0,
+            files: folders[entry.path]?.files ?? 0,
+            closed: folders[entry.path]?.closed ?? false,
+            unscanned: !folders.containsKey(entry.path),
+          )
+        else
+          StorageEntry(entry: entry, bytes: entry.size, files: 1),
+    ]..sort((a, b) => b.bytes.compareTo(a.bytes));
   }
 
   /// Cuts a running copy when its computer is removed.

@@ -10,6 +10,7 @@ import '../core/media_row.dart';
 import '../core/models.dart';
 import '../core/phone_server.dart';
 import '../core/shared_tree.dart';
+import '../core/storage_scan.dart';
 import '../core/store.dart';
 
 /// Runs the server on the phone and keeps what the screen shows.
@@ -106,6 +107,7 @@ class PhoneState extends ChangeNotifier {
           'thumbnail',
           {'path': file, 'size': size},
         ),
+        space: _space,
         paired: _paired,
         onChanged: _onServerChanged,
       );
@@ -214,6 +216,16 @@ class PhoneState extends ChangeNotifier {
       for (final row in rows ?? <Map<Object?, Object?>>[])
         _mediaEntry(tree, row),
     ]);
+  }
+
+  static Future<Map<String, VolumeSpace>> _space() async {
+    final volumes = await _channel.invokeMapMethod<String, List<Object?>>(
+      'space',
+    );
+    return {
+      for (final MapEntry(:key, :value) in (volumes ?? {}).entries)
+        key: (total: value[0]! as int, free: value[1]! as int),
+    };
   }
 
   static Future<List<Album>> _albums(SharedTree tree, MediaKind kind) async {

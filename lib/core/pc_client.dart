@@ -9,6 +9,7 @@ import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
 import 'phone_changes.dart';
+import 'storage_scan.dart';
 
 /// What the PC remembers about a paired phone.
 class PairedPhone {
@@ -460,6 +461,35 @@ class PcClient {
       },
     },
   );
+
+  Future<StorageStatus> storageStatus() => _storage('GET', 'status');
+
+  /// Starts adding up folder sizes on the phone, unless it is already doing so.
+  Future<StorageStatus> scanStorage() => _storage('POST', 'scan');
+
+  Future<StorageStatus> cancelStorageScan() => _storage('POST', 'cancel');
+
+  Future<StorageStatus> _storage(String method, String action) async =>
+      StorageStatus.fromJson(
+        await _client.json(method, '/v1/storage/$action', headers: _auth),
+      );
+
+  /// The items in a scanned folder, or the shared roots when [path] is empty.
+  Future<List<StorageEntry>> storageFolder(String path) async {
+    final json = await _client.json(
+      'GET',
+      '/v1/storage/folder',
+      query: {'path': path},
+      headers: _auth,
+    );
+    return [
+      for (final entry in json['entries'] as List)
+        StorageEntry.fromJson(entry as Map<String, dynamic>),
+    ];
+  }
+
+  Future<List<RemoteEntry>> largestFiles([FileKind? kind]) =>
+      _entries('/v1/storage/largest', {if (kind != null) 'kind': kind.name});
 
   /// Asks the phone to forget this PC.
   Future<void> unpair() => _client.json(
