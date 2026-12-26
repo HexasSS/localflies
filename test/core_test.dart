@@ -858,6 +858,11 @@ void main() {
           startBackground(client.phone.at('127.0.0.1', 1)),
           throwsA(isA<TimeoutException>()),
         );
+        // An error in the code itself must not leave the viewer waiting.
+        await expectLater(
+          startBackground(client.phone.at('127.0.0.1', 70000)),
+          throwsA(isA<FriendlyException>()),
+        );
         server.removePc(server.paired.single);
         await expectLater(startBackground(client.phone), refusedWith(401));
       });

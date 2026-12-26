@@ -59,11 +59,13 @@ class BackgroundVideoRelay {
       }
     });
     try {
-      await Isolate.spawn(_relayInIsolate, (
-        messages.sendPort,
-        phone,
-        path,
-      ), onExit: messages.sendPort);
+      await Isolate.spawn(
+        _relayInIsolate,
+        (messages.sendPort, phone, path),
+        onExit: messages.sendPort,
+        // A stray error of one connection must not end the video.
+        errorsAreFatal: false,
+      );
     } catch (_) {
       messages.close();
       rethrow;
@@ -112,12 +114,14 @@ Future<void> _relayInIsolate((SendPort, PairedPhone, String) job) async {
   final VideoRelay relay;
   try {
     relay = await VideoRelay.start(open);
-  } on Exception catch (error) {
+  } catch (error) {
     client.close();
-    // Not every exception can be sent to another isolate.
-    messages.send(
-      error is FriendlyException ? error : TimeoutException('No answer'),
-    );
+    // Not every error can be sent to another isolate.
+    messages.send(switch (error) {
+      FriendlyException() => error,
+      _ when isConnectionError(error) => TimeoutException('No answer'),
+      _ => const FriendlyException('The video could not be opened.'),
+    });
     return;
   }
   final commands = ReceivePort();

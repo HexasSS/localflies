@@ -103,7 +103,11 @@ List<String> _show(int owner, String confirm, String? initial, bool isFolder) {
           folder.cast(),
         );
         // It may be gone. The dialog then starts elsewhere.
-        if (SUCCEEDED(found)) dialog.setFolder(own(IShellItem(folder)).ptr);
+        if (SUCCEEDED(found)) {
+          final item = own(IShellItem(folder));
+          // Windows wants the object itself, not our cell that points to it.
+          _check(dialog.setFolder(item.ptr.ref.lpVtbl.cast()));
+        }
       }
 
       final shown = dialog.show(owner);

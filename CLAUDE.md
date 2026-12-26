@@ -20,6 +20,8 @@ The behaviour is defined in docs/spec.md. Update it when behaviour changes.
   background service
 - `windows/runner/background.cpp` starting with Windows, the icon near the clock
   and running only once. CI tries it with `tool/check_windows_background.ps1`
+- `lib/pc/computer_picker.dart` folder and file dialogs. Do not call
+  `file_selector` elsewhere: on Windows it stops the window while it opens.
 
 ## Rules
 
