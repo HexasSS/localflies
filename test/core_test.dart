@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:localfiles/core/client_isolate.dart';
 import 'package:localfiles/core/connection_retry.dart';
 import 'package:localfiles/core/copier.dart';
 import 'package:localfiles/core/discovery.dart';
@@ -505,6 +506,45 @@ void main() {
       expect(running.progress.bytesDone, lessThan(entry.size));
       expect(pc.listSync(), isEmpty);
       client.close();
+    });
+
+    test('cancelling as the last piece arrives is still a cancel', () async {
+      final client = PcClient(await pair(server));
+      final files = await client.list('Internal storage/DCIM/Camera');
+      late Copier running;
+      running = Copier(
+        phoneId: client.phone.fingerprint,
+        client: () => client,
+        onClash: (_) async => Clash.skip,
+        onProgress: (progress) {
+          if (progress.bytesDone == files.single.size) running.cancel();
+        },
+      );
+      await expectLater(
+        running.copy(files, pc.path),
+        throwsA(isA<CopyCancelled>()),
+      );
+      expect(running.progress.failed, isEmpty);
+      expect(pc.listSync(), isEmpty);
+      client.close();
+    });
+
+    test('a closed connection starts no isolate, and ends its own', () async {
+      final phone = await pair(server);
+      final unused = ClientIsolate(phone)..close();
+      await expectLater(
+        unused.run((client, _) => client.list('')),
+        throwsA(isA<SocketException>()),
+      );
+      expect(unused.isRunning, isFalse);
+
+      final used = ClientIsolate(phone);
+      await used.run((client, _) => client.list(''));
+      expect(used.isRunning, isTrue);
+      used.close();
+      while (used.isRunning) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
     });
 
     test('goes on with a new connection when the old one is closed', () async {

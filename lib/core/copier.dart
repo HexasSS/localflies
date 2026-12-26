@@ -383,6 +383,8 @@ class Copier implements RunningCopy {
       // Nobody will continue a cancelled copy, so it must not take up space.
       if (_connection.isCancelled && await part.exists()) await part.delete();
     }
+    // It can still have succeeded when the cancel came at the very end.
+    _connection.checkCancelled();
     if (etag != expected) {
       if (refuseChanged) {
         await part.delete();

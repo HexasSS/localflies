@@ -55,6 +55,9 @@ class ClientIsolate {
   int _lastId = 0;
   bool _isClosed = false;
 
+  /// Whether the isolate was started and has not ended yet.
+  bool get isRunning => _worker != null;
+
   /// Runs [work] there. It can end early, with [CopyCancelled], when [stop]
   /// completes. [onMessage] gets what it sends, and ends it by throwing.
   Future<R> run<R>(
@@ -62,8 +65,11 @@ class ClientIsolate {
     void Function(Object message)? onMessage,
     Future<void>? stop,
   }) async {
+    const closed = SocketException('The connection was closed');
+    // Before starting an isolate that nobody would end, and again after it.
+    if (_isClosed) throw closed;
     final worker = await (_worker ??= _start());
-    if (_isClosed) throw const SocketException('The connection was closed');
+    if (_isClosed) throw closed;
     final id = ++_lastId;
     final job = _jobs[id] = _Job(onMessage);
     worker.send(_Start(id, work));
