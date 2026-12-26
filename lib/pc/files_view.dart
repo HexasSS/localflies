@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
+import 'actions.dart';
 import 'browser.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
@@ -26,15 +27,25 @@ class _FilesViewState extends State<FilesView> {
   @override
   void initState() {
     super.initState();
+    widget.state.changes.addListener(_refresh);
     _open('');
   }
 
-  Future<void> _open(String path) async {
+  @override
+  void dispose() {
+    widget.state.changes.removeListener(_refresh);
+    super.dispose();
+  }
+
+  // The list stays while it loads, so the scroll position does too.
+  void _refresh() => _open(_path, keep: true);
+
+  Future<void> _open(String path, {bool keep = false}) async {
     final request = ++_request;
     if (path != _path) widget.selection.clear();
     setState(() {
       _path = path;
-      _entries = null;
+      if (!keep) _entries = null;
       _error = null;
     });
     try {
@@ -75,7 +86,22 @@ class _FilesViewState extends State<FilesView> {
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
         child: Row(
           children: [
-            Expanded(child: PathBar(path: _path, onOpen: _open)),
+            Expanded(
+              child: PathBar(path: _path, onOpen: _open),
+            ),
+            // Nothing can be added next to the storage roots.
+            if (_path.isNotEmpty) ...[
+              TextButton.icon(
+                onPressed: () => newFolder(context, widget.state, _path),
+                icon: const Icon(Icons.create_new_folder_outlined),
+                label: const Text('New folder'),
+              ),
+              TextButton.icon(
+                onPressed: () => addFiles(context, widget.state, _path),
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Add files'),
+              ),
+            ],
             IconButton(
               tooltip: 'Refresh',
               onPressed: () => _open(_path),

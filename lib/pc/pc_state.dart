@@ -30,6 +30,9 @@ class PcState extends ChangeNotifier {
   final int findPort;
   PcClient? client;
   RunningCopy? copier;
+
+  /// Counts changes to the phone's files, so that views know to reload.
+  final changes = ValueNotifier(0);
   Future<bool>? _relocating;
 
   Future<void> load() async {
@@ -106,6 +109,9 @@ class PcState extends ChangeNotifier {
       throw const FriendlyException(
         'The connection was lost. Refresh to see whether the change was made.',
       );
+    } finally {
+      // Also after a failure, because part of the change may have happened.
+      changes.value++;
     }
   }
 
@@ -136,7 +142,11 @@ class PcState extends ChangeNotifier {
       onClash: onClash,
       onProgress: (_) => notifyListeners(),
     );
-    return _run(uploader, () => uploader.copy(localPaths, folder));
+    return _run(
+      uploader,
+      () =>
+          uploader.copy(localPaths, folder).whenComplete(() => changes.value++),
+    );
   }
 
   Future<CopyProgress> _run(

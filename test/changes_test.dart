@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:localfiles/core/connection_retry.dart';
 import 'package:localfiles/core/identity.dart';
+import 'package:localfiles/core/media_row.dart';
 import 'package:localfiles/core/models.dart';
 import 'package:localfiles/core/pc_client.dart';
 import 'package:localfiles/core/phone_changes.dart';
@@ -63,6 +65,56 @@ void main() {
     client.close();
     await server.stop();
     await temp.delete(recursive: true);
+  });
+
+  test(
+    'a lagging photo index shows no deleted files and keeps pages',
+    () async {
+      // Stands in for Android's index, which still lists what has moved.
+      final tree = SharedTree({'S': phone.path});
+      final index = ['a/one.txt', 'b/one.txt', 'b/two.txt'];
+      Future<List<RemoteEntry>> page(int offset) => Future.wait([
+        for (final path in index.skip(offset).take(2))
+          indexedEntry(
+            tree,
+            onPhone(path).path,
+            taken: DateTime(2026),
+            isVideo: false,
+          ),
+      ]);
+
+      await client.trash(['S/a/one.txt']);
+      expect((await page(0)).map((e) => e.path), ['', 'S/b/one.txt']);
+      expect((await page(2)).map((e) => e.path), ['S/b/two.txt']);
+    },
+  );
+
+  test('a change is answered once the index has followed', () async {
+    final indexed = Completer<void>();
+    final slow = PhoneServer(
+      identity: identity,
+      deviceName: 'Phone',
+      tree: SharedTree({'S': phone.path}),
+      media: (_, _, _) async => [],
+      albums: (_) async => [],
+      thumbnail: (_, _) async => null,
+      paired: server.paired,
+      onFilesChanged: (_) => indexed.future,
+    );
+    await slow.start(port: 0, address: InternetAddress.loopbackIPv4);
+    final other = PcClient(paired.at('127.0.0.1', slow.port));
+    addTearDown(() async {
+      other.close();
+      await slow.stop();
+    });
+
+    var answered = false;
+    final change = other.trash(['S/a/one.txt']).then((_) => answered = true);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(answered, isFalse);
+    indexed.complete();
+    await change;
+    expect(answered, isTrue);
   });
 
   test('changes need a paired PC', () async {

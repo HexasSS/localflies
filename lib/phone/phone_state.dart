@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../core/discovery.dart';
 import '../core/identity.dart';
+import '../core/media_row.dart';
 import '../core/models.dart';
 import '../core/phone_server.dart';
 import '../core/shared_tree.dart';
@@ -245,20 +246,13 @@ class PhoneState extends ChangeNotifier {
     ]);
   }
 
-  /// Android's media index can be behind, so size and date come from the file.
   static Future<RemoteEntry> _mediaEntry(
     SharedTree tree,
     Map<Object?, Object?> row,
-  ) async {
-    final file = row['path']! as String;
-    final stat = await File(file).stat();
-    return RemoteEntry(
-      path: tree.toRemote(file) ?? '',
-      isFolder: false,
-      size: stat.size,
-      modified: stat.modified,
-      taken: DateTime.fromMillisecondsSinceEpoch(row['taken']! as int),
-      isVideo: row['video']! as bool,
-    );
-  }
+  ) => indexedEntry(
+    tree,
+    row['path']! as String,
+    taken: DateTime.fromMillisecondsSinceEpoch(row['taken']! as int),
+    isVideo: row['video']! as bool,
+  );
 }

@@ -62,12 +62,13 @@ class FakeClient extends PcClient {
 void main() {
   late FakeClient client;
   late Selection selection;
+  late PcState state;
 
   Future<void> show(WidgetTester tester) async {
     client = FakeClient();
     addTearDown(client.close);
     selection = Selection();
-    final state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
+    state = PcState(JsonStore(Directory.systemTemp.path, 'unused.json'))
       ..client = client;
     await tester.pumpWidget(
       MaterialApp(
@@ -96,6 +97,17 @@ void main() {
     await tester.tap(find.widgetWithText(ListTile, 'DCIM'));
     await tester.pumpAndSettle();
     expect(selection.items, isEmpty);
+  });
+
+  testWidgets('a change reloads the list and keeps what is selected', (
+    tester,
+  ) async {
+    await show(tester);
+    selection.toggle(const RemoteEntry(path: 'photo.jpg', isFolder: false));
+    state.changes.value++;
+    await tester.pumpAndSettle();
+    expect(client.opened, ['Internal storage', 'Internal storage']);
+    expect(selection.items.length, 1);
   });
 
   testWidgets('closed and new folders never look empty', (tester) async {

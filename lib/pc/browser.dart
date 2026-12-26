@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/connection_retry.dart';
-import '../core/copier.dart';
 import '../core/models.dart';
+import 'actions.dart';
+import 'dialogs.dart';
 import 'files_view.dart';
 import 'pc_state.dart';
 import 'photos_view.dart';
 import 'storage_view.dart';
+import 'trash_view.dart';
 
 /// Shows the phone's photos and folders, and copies what is selected.
 class BrowserPage extends StatefulWidget {
@@ -50,9 +52,13 @@ class _BrowserPageState extends State<BrowserPage> {
         return answer;
       });
       _selection.clear();
-      message = _summary(result);
+      message = copySummary(result);
       if (result.failed.isNotEmpty && mounted) {
-        await _showFailures(result.failed);
+        await showFailures(
+          context,
+          'Some files were not copied',
+          result.failed,
+        );
       }
     } on CopyCancelled {
       message = 'Copy cancelled. Files that were finished are kept.';
@@ -74,15 +80,6 @@ class _BrowserPageState extends State<BrowserPage> {
     );
   }
 
-  static String _summary(CopyProgress result) {
-    final copied = result.filesDone - result.skipped;
-    return [
-      'Copied $copied ${copied == 1 ? 'file' : 'files'}',
-      if (result.skipped > 0) '${result.skipped} skipped',
-      if (result.failed.isNotEmpty) '${result.failed.length} failed',
-    ].join(', ');
-  }
-
   static Future<void> _openFolder(String folder) async {
     final command = Platform.isWindows ? 'explorer.exe' : 'xdg-open';
     await Process.start(command, [folder], mode: ProcessStartMode.detached);
@@ -90,63 +87,12 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<(Clash, bool)> _askClash(String path) async {
     if (!mounted) return (Clash.skip, true);
-    var all = false;
-    final answer = await showDialog<Clash>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: Text('${p.basename(path)} already exists'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('What should happen to the file on this computer?'),
-              const SizedBox(height: 12),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Do the same for the rest of this copy'),
-                value: all,
-                onChanged: (value) => setState(() => all = value ?? false),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, Clash.replace),
-              child: const Text('Replace it'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, Clash.skip),
-              child: const Text('Skip'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, Clash.keepBoth),
-              child: const Text('Keep both'),
-            ),
-          ],
-        ),
-      ),
+    return askClash(
+      context,
+      name: p.basename(path),
+      question: 'What should happen to the file on this computer?',
     );
-    return (answer ?? Clash.skip, all);
   }
-
-  Future<void> _showFailures(List<String> failures) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('Some files were not copied'),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(child: Text(failures.join('\n'))),
-      ),
-      actions: [
-        FilledButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
 
   Future<void> _forget() async {
     final forget = await showDialog<bool>(
@@ -199,6 +145,11 @@ class _BrowserPageState extends State<BrowserPage> {
               selectedIcon: Icon(Icons.pie_chart),
               label: Text('Storage'),
             ),
+            NavigationRailDestination(
+              icon: Icon(Icons.delete_outline),
+              selectedIcon: Icon(Icons.delete),
+              label: Text('Trash'),
+            ),
           ],
           trailing: IconButton(
             tooltip: 'Forget this phone',
@@ -217,12 +168,17 @@ class _BrowserPageState extends State<BrowserPage> {
                     PhotosView(state: state, selection: _selection),
                     FilesView(state: state, selection: _selection),
                     StorageView(state: state, selection: _selection),
+                    // Built when opened, so that it is never out of date.
+                    if (_tab == 3)
+                      TrashView(state: state)
+                    else
+                      const SizedBox.shrink(),
                   ],
                 ),
               ),
               ListenableBuilder(
                 listenable: Listenable.merge([state, _selection]),
-                builder: (context, _) => _bottomBar(context),
+                builder: (_, _) => _bottomBar(),
               ),
             ],
           ),
@@ -231,7 +187,7 @@ class _BrowserPageState extends State<BrowserPage> {
     ),
   );
 
-  Widget _bottomBar(BuildContext context) {
+  Widget _bottomBar() {
     final copier = state.copier;
     if (copier == null && _selection.items.isEmpty) {
       return const SizedBox.shrink();
@@ -269,16 +225,40 @@ class _BrowserPageState extends State<BrowserPage> {
       final count = _selection.items.length;
       children = [
         Text('$count selected'),
-        const Spacer(),
-        TextButton(
-          onPressed: _selection.clear,
-          child: const Text('Clear selection'),
-        ),
-        const SizedBox(width: 8),
-        FilledButton.icon(
-          onPressed: _copy,
-          icon: const Icon(Icons.download),
-          label: const Text('Copy to this computer'),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TextButton(
+                onPressed: _selection.clear,
+                child: const Text('Clear selection'),
+              ),
+              TextButton.icon(
+                onPressed: () => moveSelected(context, state, _selection),
+                icon: const Icon(Icons.drive_file_move_outlined),
+                label: const Text('Move'),
+              ),
+              if (count == 1)
+                TextButton.icon(
+                  onPressed: () => renameSelected(context, state, _selection),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Rename'),
+                ),
+              TextButton.icon(
+                onPressed: () => trashSelected(context, state, _selection),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Delete'),
+              ),
+              FilledButton.icon(
+                onPressed: _copy,
+                icon: const Icon(Icons.download),
+                label: const Text('Copy to this computer'),
+              ),
+            ],
+          ),
         ),
       ];
     }

@@ -71,11 +71,11 @@ class PhoneServer {
     this.space,
     List<PairedPc> paired = const [],
     this.onChanged,
-    void Function(List<String> paths)? onFilesChanged,
+    this.onFilesChanged,
     this.collectWindow = pairingWindow,
+    this.indexWait = const Duration(seconds: 5),
   }) : paired = [...paired],
-       scanner = StorageScanner(tree.roots),
-       changes = PhoneChanges(tree, onChanged: onFilesChanged);
+       scanner = StorageScanner(tree.roots);
 
   static const pairingWindow = Duration(minutes: 2);
 
@@ -87,7 +87,16 @@ class PhoneServer {
   final SharedTree tree;
   final MediaPage media;
   final AlbumList albums;
-  final PhoneChanges changes;
+  late final changes = PhoneChanges(tree, onChanged: _index);
+
+  /// Gets the paths that a change touched. Completes when Android's photo index
+  /// has followed.
+  final FutureOr<void> Function(List<String> paths)? onFilesChanged;
+
+  /// The longest that the answer to a change waits for the index.
+  final Duration indexWait;
+
+  final _indexing = <Future<void>>{};
   final Thumbnailer thumbnail;
 
   /// The size of each shared storage by root name, if the phone can tell.
@@ -310,6 +319,25 @@ class PhoneServer {
     return _change(request, route, query, pc);
   }
 
+  void _index(List<String> paths) {
+    final Future<void> done = Future.sync(() => onFilesChanged?.call(paths))
+        // The change itself happened, whatever the index says.
+        .catchError((Object _) {});
+    _indexing.add(done);
+    done.whenComplete(() => _indexing.remove(done));
+  }
+
+  /// Answers once the photo index shows the change, so that the PC does not
+  /// reload the old state.
+  Future<void> _replyChanged(
+    HttpRequest request,
+    Map<String, Object?> answer,
+  ) async {
+    await Future.wait(_indexing.toList())
+        .timeout(indexWait, onTimeout: () => const []);
+    await _reply(request, answer);
+  }
+
   Future<void> _change(
     HttpRequest request,
     String route,
@@ -336,7 +364,7 @@ class PhoneServer {
           _text(options['path']),
           _text(options['name']),
         );
-        return _reply(request, result.toJson());
+        return _replyChanged(request, result.toJson());
       case 'POST /v1/move':
         final options = await body();
         final results = await changes.move(
@@ -345,7 +373,7 @@ class PhoneServer {
           _choice(Clash.values, options['clash']),
           isAllowed: isAllowed,
         );
-        return _reply(request, {'results': results});
+        return _replyChanged(request, {'results': results});
       case 'POST /v1/trash':
         final options = await body();
         final versions = options['versions'] ?? <String, dynamic>{};
@@ -355,7 +383,7 @@ class PhoneServer {
           versions: versions.map((path, it) => MapEntry(path, _text(it))),
           isAllowed: isAllowed,
         );
-        return _reply(request, {'results': results});
+        return _replyChanged(request, {'results': results});
       case 'GET /v1/trash':
         return _reply(request, {'items': await changes.listTrash()});
       case 'POST /v1/trash/restore':
@@ -363,13 +391,13 @@ class PhoneServer {
           items(await body()),
           isAllowed: isAllowed,
         );
-        return _reply(request, {'results': results});
+        return _replyChanged(request, {'results': results});
       case 'POST /v1/trash/delete':
         final results = await changes.deleteForever(
           items(await body()),
           isAllowed: isAllowed,
         );
-        return _reply(request, {'results': results});
+        return _replyChanged(request, {'results': results});
       case 'GET /v1/upload':
         final status = await changes.uploadStatus(
           UploadTarget.fromQuery(query),
@@ -386,7 +414,7 @@ class PhoneServer {
           request.timeout(bodyTimeout).map((chunk) => _whilePaired(pc, chunk)),
           isAllowed: isAllowed,
         );
-        return _reply(request, {'path': path});
+        return _replyChanged(request, {'path': path});
     }
     throw const FriendlyException('Not found.', status: 404);
   }
@@ -407,10 +435,7 @@ class PhoneServer {
 
   ScanResult _scanned() =>
       scanner.result ??
-      (throw const FriendlyException(
-        'Scan the phone first.',
-        status: 409,
-      ));
+      (throw const FriendlyException('Scan the phone first.', status: 409));
 
   /// The items in a folder, largest first. Files are read now, folder sizes
   /// come from the last scan.

@@ -57,15 +57,20 @@ class _PhotosViewState extends State<PhotosView> {
   bool _complete = false;
   String? _error;
 
+  /// A reload after a change failed, so what is shown is from before it.
+  bool _stale = false;
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_fillWindow);
+    widget.state.changes.addListener(_refresh);
     _loadMore();
   }
 
   @override
   void dispose() {
+    widget.state.changes.removeListener(_refresh);
     _scroll.dispose();
     super.dispose();
   }
@@ -75,11 +80,66 @@ class _PhotosViewState extends State<PhotosView> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _generation++;
     _loading = false;
+    _stale = false;
     _days.clear();
     _seen.clear();
     _offset = 0;
     _complete = false;
     await _loadMore();
+  }
+
+  /// Loads what is shown again after a change. The old grid stays until the new
+  /// one is complete, so the scroll position does too.
+  Future<void> _refresh() async {
+    final generation = ++_generation;
+    final filter = _filter;
+    final wanted = _offset > _pageSize ? _offset : _pageSize;
+    _loading = true;
+    final entries = <RemoteEntry>[];
+    var complete = false;
+    try {
+      while (!complete && entries.length < wanted) {
+        final page = await widget.state.ask(
+          (client) =>
+              client.media(filter, offset: entries.length, limit: _pageSize),
+        );
+        if (!mounted || generation != _generation) return;
+        entries.addAll(page);
+        complete = page.length < _pageSize;
+      }
+    } catch (problem) {
+      if (!mounted || generation != _generation) return;
+      // The old photos stay, so the person does not lose their place.
+      final message = explain(problem);
+      setState(() {
+        _error = message;
+        _stale = true;
+        _loading = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    setState(() {
+      _days.clear();
+      _seen.clear();
+      _offset = entries.length;
+      _complete = complete;
+      _error = null;
+      _stale = false;
+      _loading = false;
+      _add(entries);
+    });
+  }
+
+  void _add(List<RemoteEntry> page) {
+    for (final entry in page) {
+      // A new photo shifts the pages, so an entry can arrive twice.
+      if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
+      final taken = entry.taken ?? entry.modified ?? DateTime(1970);
+      final day = DateTime(taken.year, taken.month, taken.day);
+      (_days[day] ??= []).add(entry);
+    }
   }
 
   Future<void> _loadMore() async {
@@ -96,13 +156,7 @@ class _PhotosViewState extends State<PhotosView> {
       if (!mounted || generation != _generation) return;
       _offset += page.length;
       _complete = page.length < _pageSize;
-      for (final entry in page) {
-        // A new photo shifts the pages, so an entry can arrive twice.
-        if (entry.path.isEmpty || !_seen.add(entry.path)) continue;
-        final taken = entry.taken ?? entry.modified ?? DateTime(1970);
-        final day = DateTime(taken.year, taken.month, taken.day);
-        (_days[day] ??= []).add(entry);
-      }
+      _add(page);
     } catch (error) {
       if (generation == _generation) _error = explain(error);
     } finally {
@@ -308,7 +362,10 @@ class _PhotosViewState extends State<PhotosView> {
             sliver: SliverToBoxAdapter(
               child: Center(
                 child: _error != null
-                    ? LoadError(message: _error!, onRetry: _loadMore)
+                    ? LoadError(
+                        message: _error!,
+                        onRetry: _stale ? _refresh : _loadMore,
+                      )
                     : _loading
                     ? const CircularProgressIndicator()
                     : TextButton.icon(

@@ -32,6 +32,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 /** The Android features that the Dart code needs. */
@@ -102,15 +103,23 @@ object PhoneBridge {
                 )
             }
             "albums" -> background(result) { albums(call.argument<String>("kind")!!) }
-            "scan" -> {
-                val paths = call.arguments<List<String>>()!!
-                MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null)
-                result.success(null)
-            }
+            "scan" -> scan(call.arguments<List<String>>()!!, result)
             "thumbnail" -> background(result) {
                 thumbnail(File(call.argument<String>("path")!!), call.argument<Int>("size")!!)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /** Answers when the photo index has taken in every path. */
+    private fun scan(paths: List<String>, result: MethodChannel.Result) {
+        if (paths.isEmpty()) {
+            result.success(null)
+            return
+        }
+        val left = AtomicInteger(paths.size)
+        MediaScannerConnection.scanFile(context, paths.toTypedArray(), null) { _, _ ->
+            if (left.decrementAndGet() == 0) main.post { result.success(null) }
         }
     }
 
@@ -231,6 +240,8 @@ object PhoneBridge {
         val albums = linkedMapOf<String, Found>()
         queryMedia(kind, "", Bundle()) { cursor ->
             val id = cursor.getString(4) ?: return@queryMedia
+            // The index can be behind: a deleted file must not count or be a cover.
+            if (!File(cursor.getString(0)).exists()) return@queryMedia
             albums.getOrPut(id) {
                 Found(cursor.getString(5) ?: "Internal storage", mediaRow(cursor))
             }.count++

@@ -488,10 +488,8 @@ class PcClient {
     ];
   }
 
-  Future<List<RemoteEntry>> largestFiles([FileKind? kind]) => _entries(
-    '/v1/storage/largest',
-    {if (kind != null) 'kind': kind.name},
-  );
+  Future<List<RemoteEntry>> largestFiles([FileKind? kind]) =>
+      _entries('/v1/storage/largest', {if (kind != null) 'kind': kind.name});
 
   /// Asks the phone to forget this PC.
   Future<void> unpair() => _client.json(
