@@ -78,6 +78,7 @@ class PhoneServer {
   /// The last answered request, kept so that a PC that asks for the result
   /// after the person has answered on the phone still gets it once.
   PairingRequest? _answered;
+  Timer? _answeredTimer;
   DateTime? _pairingUntil;
   Timer? _pairingTimer;
   HttpServer? _server;
@@ -102,6 +103,8 @@ class PhoneServer {
 
   Future<void> stop() async {
     closePairing();
+    _answeredTimer?.cancel();
+    _answered = null;
     final server = _server;
     _server = null;
     await server?.close(force: true);
@@ -111,7 +114,6 @@ class PhoneServer {
   /// refused, so strangers on the network cannot make the phone prompt.
   void openPairing() {
     closePairing();
-    _answered = null;
     _pairingUntil = DateTime.now().add(pairingWindow);
     _pairingTimer = Timer(pairingWindow, closePairing);
     onChanged?.call();
@@ -141,6 +143,8 @@ class PhoneServer {
     );
     request._answer.complete(token);
     _answered = request;
+    _answeredTimer?.cancel();
+    _answeredTimer = Timer(pairingWindow, () => _answered = null);
     closePairing();
   }
 
