@@ -1,7 +1,9 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/photo_backup.dart';
 import 'actions.dart';
+import 'album_picker.dart';
 import 'backup_state.dart';
 import 'browser.dart';
 import 'dialogs.dart';
@@ -15,7 +17,7 @@ class BackupView extends StatelessWidget {
   final BackupState backup;
   final WindowsSettings? windows;
 
-  /// Asks for the folder and for which photos. Nothing changes until both are
+  /// Asks for the folder and for which photos. Nothing changes until all is
   /// answered.
   Future<void> _setUp(BuildContext context) async {
     final folder = await getDirectoryPath(
@@ -23,17 +25,34 @@ class BackupView extends StatelessWidget {
       confirmButtonText: 'Back up here',
     );
     if (folder == null || !context.mounted) return;
-    final onlyNew = await showDialog<bool>(
+    final choice = await showDialog<_Choice>(
       context: context,
-      builder: (context) => _WhichPhotos(folder: folder),
+      builder: (context) => _WhichPhotos(backup: backup, folder: folder),
     );
-    if (onlyNew == null || !context.mounted) return;
+    if (choice == null || !context.mounted) return;
     await _try(
       context,
       () => withProgress(
         context,
-        onlyNew ? 'Noting what is on your phone' : 'Turning on',
-        () => backup.setUp(folder, onlyNew: onlyNew),
+        choice.onlyNew ? 'Noting what is on your phone' : 'Turning on',
+        () => backup.setUp(
+          folder,
+          onlyNew: choice.onlyNew,
+          albums: choice.albums,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseAlbums(BuildContext context) async {
+    final choice = await pickAlbums(context, backup, backup.albums);
+    if (choice == null || !context.mounted) return;
+    await _try(
+      context,
+      () => withProgress(
+        context,
+        'Saving',
+        () => backup.chooseAlbums(choice.albums),
       ),
     );
   }
@@ -88,7 +107,7 @@ class BackupView extends StatelessWidget {
                       title: Text(folder),
                       subtitle: Text(
                         backup.since == null
-                            ? 'All photos and videos'
+                            ? 'Old and new photos and videos'
                             : 'Only from '
                                   '${_dayAndTime(context, backup.since!)} on',
                       ),
@@ -105,6 +124,21 @@ class BackupView extends StatelessWidget {
                             child: const Text('Change'),
                           ),
                         ],
+                      ),
+                    ),
+                  if (folder != null)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(_albumNames(backup.albums)),
+                      subtitle: Text(
+                        backup.albums == null
+                            ? 'Folders on the phone, also new ones'
+                            : 'Folders on the phone. Others, also new ones, '
+                                  'are not backed up.',
+                      ),
+                      trailing: TextButton(
+                        onPressed: () => _chooseAlbums(context),
+                        child: const Text('Choose folders'),
                       ),
                     ),
                   if (backup.isOn) _Status(backup: backup),
@@ -199,6 +233,15 @@ class _Background extends StatelessWidget {
   );
 }
 
+String _albumNames(List<BackupAlbum>? albums) =>
+    albums == null ? 'All folders with photos or videos' : _names(albums);
+
+String _names(List<BackupAlbum> albums) {
+  final names = albums.take(3).map((album) => album.name).join(', ');
+  final more = albums.length - 3;
+  return more > 0 ? '$names and $more more' : names;
+}
+
 String _dayAndTime(BuildContext context, DateTime date) {
   final words = MaterialLocalizations.of(context);
   return '${words.formatMediumDate(date)}, '
@@ -239,9 +282,11 @@ class _Status extends StatelessWidget {
       ),
       BackupStatus.blocked => (Icons.error_outline, backup.problem!),
       BackupStatus.upToDate => (
-        backup.failed.isEmpty ? Icons.check_circle : Icons.error_outline,
+        backup.failed.isEmpty && backup.missing.isEmpty
+            ? Icons.check_circle
+            : Icons.error_outline,
         backup.failed.isEmpty
-            ? 'Up to date. Last checked '
+            ? '${backup.missing.isEmpty ? 'Up to date. ' : ''}Last checked '
                   '${_dayAndTime(context, backup.lastFinished!)}.'
             : '${countOf(backup.failed.length, 'file')} could not be copied. '
                   'The backup tries again by itself.',
@@ -257,6 +302,16 @@ class _Status extends StatelessWidget {
           title: Text(text),
           subtitle: Text('${countOf(backup.count, 'file')} backed up'),
         ),
+        if (backup.missing.isNotEmpty)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.folder_off_outlined),
+            title: Text('Nothing found in ${_names(backup.missing)}'),
+            subtitle: const Text(
+              'It is empty, or was renamed, moved or deleted on the phone. If '
+              'it has another name or place now, choose it again.',
+            ),
+          ),
         if (isRunning && total != null && total > 0)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
@@ -314,9 +369,12 @@ class _Point extends StatelessWidget {
   );
 }
 
-class _WhichPhotos extends StatefulWidget {
-  const _WhichPhotos({required this.folder});
+typedef _Choice = ({bool onlyNew, List<BackupAlbum>? albums});
 
+class _WhichPhotos extends StatefulWidget {
+  const _WhichPhotos({required this.backup, required this.folder});
+
+  final BackupState backup;
   final String folder;
 
   @override
@@ -325,6 +383,12 @@ class _WhichPhotos extends StatefulWidget {
 
 class _WhichPhotosState extends State<_WhichPhotos> {
   var _onlyNew = false;
+  late var _albums = widget.backup.albums;
+
+  Future<void> _choose() async {
+    final choice = await pickAlbums(context, widget.backup, _albums);
+    if (choice != null && mounted) setState(() => _albums = choice.albums);
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -340,13 +404,22 @@ class _WhichPhotosState extends State<_WhichPhotos> {
           children: [
             Text(
               'They are copied to ${widget.folder}, with a folder for each '
-              'album.',
+              'folder on the phone.',
             ),
             const SizedBox(height: 12),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_albumNames(_albums)),
+              trailing: TextButton(
+                onPressed: _choose,
+                child: const Text('Choose folders'),
+              ),
+            ),
+            const Divider(),
             const RadioListTile(
               contentPadding: EdgeInsets.zero,
               value: false,
-              title: Text('All, also those already on the phone'),
+              title: Text('Old and new ones'),
               subtitle: Text('The first time can take hours.'),
             ),
             const RadioListTile(
@@ -364,7 +437,8 @@ class _WhichPhotosState extends State<_WhichPhotos> {
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: () => Navigator.pop(context, _onlyNew),
+        onPressed: () =>
+            Navigator.pop(context, (onlyNew: _onlyNew, albums: _albums)),
         child: const Text('Turn on'),
       ),
     ],
