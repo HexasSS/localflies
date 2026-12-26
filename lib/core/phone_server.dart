@@ -8,6 +8,7 @@ import 'package:collection/collection.dart';
 
 import 'cleaning.dart';
 import 'duplicates.dart';
+import 'file_search.dart';
 import 'identity.dart';
 import 'models.dart';
 import 'pairing.dart';
@@ -78,6 +79,7 @@ class PhoneServer {
     this.onFilesChanged,
     this.collectWindow = pairingWindow,
     this.indexWait = const Duration(seconds: 5),
+    this.search = SearchRun.new,
   }) : paired = [...paired],
        scanner = StorageScanner(tree.roots),
        duplicates = DuplicateFinder(tree.roots);
@@ -103,6 +105,10 @@ class PhoneServer {
 
   final _indexing = <Future<void>>{};
   final Thumbnailer thumbnail;
+  final SearchRun Function(Map<String, String> roots, SearchQuery query) search;
+
+  /// The search that runs for each PC.
+  final _searches = <PairedPc, SearchRun>{};
 
   /// The size of each shared storage by root name, if the phone can tell.
   final Future<Map<String, VolumeSpace>> Function()? space;
@@ -150,6 +156,9 @@ class PhoneServer {
     _dropUncollected();
     scanner.cancel();
     duplicates.cancel();
+    for (final run in _searches.values) {
+      run.cancel();
+    }
     final server = _server;
     _server = null;
     await server?.close(force: true);
@@ -208,6 +217,7 @@ class PhoneServer {
 
   void removePc(PairedPc pc) {
     paired.remove(pc);
+    _searches[pc]?.cancel();
     onChanged?.call();
   }
 
@@ -283,6 +293,8 @@ class PhoneServer {
         final path = query['path'] ?? '';
         final entries = path.isEmpty ? tree.listRoots() : await tree.list(path);
         return _reply(request, {'entries': entries});
+      case 'GET /v1/search':
+        return _sendSearch(request, SearchQuery.fromQuery(query), pc);
       case 'GET /v1/media':
         final filter = MediaFilter.fromQuery(query);
         final offset = max(0, int.parse(query['offset'] ?? '0'));
@@ -807,6 +819,54 @@ class PhoneServer {
       ),
     );
     await socket.close();
+  }
+
+  static const _searchSign = Duration(seconds: 1);
+
+  /// Answers a search. Looking can take long, so spaces, which JSON allows,
+  /// show the PC that the phone is still at it. A newer search of the same PC
+  /// stops this one, and so does a PC that hangs up.
+  Future<void> _sendSearch(
+    HttpRequest request,
+    SearchQuery query,
+    PairedPc pc,
+  ) async {
+    _searches[pc]?.cancel();
+    final run = _searches[pc] = search(tree.roots, query);
+    try {
+      // The answer goes to the socket itself. Dart's HTTP server does not tell
+      // when the other side is gone.
+      final response = request.response
+        ..headers.contentType = ContentType.json
+        ..headers.chunkedTransferEncoding = false
+        ..persistentConnection = false;
+      final socket = await response.detachSocket();
+      socket.done.ignore();
+      socket.listen(
+        (_) {},
+        onDone: run.cancel,
+        onError: (Object _) => run.cancel(),
+      );
+      final sign = Timer.periodic(_searchSign, (_) => socket.write(' '));
+      final found = await run.result;
+      sign.cancel();
+      // Access may have ended while the phone was looking.
+      if (!isRunning || !paired.contains(pc)) return socket.destroy();
+      socket.write(
+        jsonEncode(
+          found ??
+              {
+                'error': run.isCancelled
+                    ? 'A newer search replaced this one.'
+                    : 'The phone could not search.',
+              },
+        ),
+      );
+      await socket.close();
+    } finally {
+      run.cancel();
+      if (identical(_searches[pc], run)) _searches.remove(pc);
+    }
   }
 
   Future<Map<String, dynamic>> _readBody(

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart';
 
 import 'cleaning.dart';
+import 'file_search.dart';
 import 'identity.dart';
 import 'connection_retry.dart';
 import 'duplicates.dart';
@@ -273,6 +274,42 @@ class PcClient {
   /// Lists a folder, or the shared roots when [path] is empty.
   Future<List<RemoteEntry>> list(String path) =>
       _entries('/v1/list', {'path': path});
+
+  /// When [stop] completes first, the request ends, and the phone stops
+  /// looking.
+  Future<SearchResult> search(SearchQuery query, {Future<void>? stop}) async {
+    final response = await _client.send(
+      'GET',
+      '/v1/search',
+      query: query.toQuery(),
+      headers: _auth,
+    );
+    final text = StringBuffer();
+    final done = Completer<void>();
+    final reading = utf8.decoder
+        .bind(response.timeout(bodyTimeout))
+        .listen(
+          text.write,
+          onError: done.completeError,
+          onDone: done.complete,
+          cancelOnError: true,
+        );
+    try {
+      await Future.any([
+        done.future,
+        ?stop?.then<void>(
+          (_) => throw const FriendlyException('The search was stopped.'),
+        ),
+      ]);
+    } finally {
+      // Ends the connection if the answer is not complete.
+      unawaited(reading.cancel());
+    }
+    if (!'$text'.endsWith('}')) throw const SocketException('Cut short');
+    final json = jsonDecode('$text') as Map<String, dynamic>;
+    if (json['error'] case final String error) throw FriendlyException(error);
+    return SearchResult.fromJson(json);
+  }
 
   Future<List<RemoteEntry>> media(
     MediaFilter filter, {

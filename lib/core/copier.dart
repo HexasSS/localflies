@@ -107,8 +107,19 @@ class Copier implements RunningCopy {
   /// same items again then continues where this stopped.
   Future<CopyProgress> copy(List<RemoteEntry> items, String folder) async {
     final jobs = <(RemoteEntry, String)>[];
+    // Search results can hold folders of the same name from different places.
+    // Each gets a folder of its own here, under the same name every time, so
+    // that copying again continues.
+    final folders = <String>{};
     for (final item in items) {
-      await _collect(item, folder, jobs);
+      final wanted = p.join(folder, safeWindowsName(item.name));
+      var target = wanted;
+      if (item.isFolder) {
+        for (var n = 1; !folders.add(target.toLowerCase()); n++) {
+          target = '$wanted ($n)';
+        }
+      }
+      await _collect(item, target, jobs);
     }
     progress
       ..filesTotal = jobs.length
@@ -132,11 +143,10 @@ class Copier implements RunningCopy {
 
   Future<void> _collect(
     RemoteEntry entry,
-    String folder,
+    String target,
     List<(RemoteEntry, String)> jobs,
   ) async {
     _connection.checkCancelled();
-    final target = p.join(folder, safeWindowsName(entry.name));
     if (!entry.isFolder) {
       jobs.add((entry, target));
       return;
@@ -147,7 +157,8 @@ class Copier implements RunningCopy {
       );
       await Directory(target).create(recursive: true);
       for (final child in children) {
-        await _collect(child, target, jobs);
+        final inside = p.join(target, safeWindowsName(child.name));
+        await _collect(child, inside, jobs);
       }
     });
   }
