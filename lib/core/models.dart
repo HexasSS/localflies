@@ -35,6 +35,16 @@ class RemoteEntry {
   final DateTime? taken;
   final bool isVideo;
 
+  /// The same file under another path.
+  RemoteEntry at(String path) => RemoteEntry(
+    path: path,
+    isFolder: isFolder,
+    size: size,
+    modified: modified,
+    taken: taken,
+    isVideo: isVideo,
+  );
+
   /// Changes whenever the file's content does, as far as size and date tell.
   String get version => '$size-${modified?.millisecondsSinceEpoch}';
 

@@ -3,8 +3,11 @@
 /// [PcState.changes].
 library;
 
+import 'dart:io';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/connection_retry.dart';
 import '../core/models.dart';
@@ -18,7 +21,66 @@ String _name(String path) => path.split('/').last;
 void _say(ScaffoldMessengerState messenger, String message) =>
     messenger.showSnackBar(SnackBar(content: Text(message)));
 
-Future<void> moveSelected(
+/// Copies what is selected into a folder of this computer that the person
+/// picks, asking about taken names.
+Future<void> copyToComputer(
+  BuildContext context,
+  PcState state,
+  Selection selection,
+) async {
+  if (state.copier != null) return;
+  final items = selection.items;
+  final messenger = ScaffoldMessenger.of(context);
+  final folder = await getDirectoryPath(confirmButtonText: 'Copy here');
+  if (folder == null || !context.mounted || state.copier != null) return;
+  Clash? forAll;
+  String message;
+  var showFolder = true;
+  try {
+    final result = await state.copy(items, folder, (path) async {
+      if (forAll case final answer?) return answer;
+      if (!context.mounted) return Clash.skip;
+      final (answer, all) = await askClash(
+        context,
+        name: p.basename(path),
+        question: 'What should happen to the file on this computer?',
+      );
+      if (all) forAll = answer;
+      return answer;
+    });
+    selection.clear();
+    message = copySummary(result);
+    if (result.failed.isNotEmpty && context.mounted) {
+      await showFailures(context, 'Some files were not copied', result.failed);
+    }
+  } on CopyCancelled {
+    message = 'Copy cancelled. Files that were finished are kept.';
+  } catch (error) {
+    message = explain(error);
+    showFolder = false;
+  }
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(message),
+      // With an action it would stay, and hold back every later message.
+      persist: false,
+      action: showFolder
+          ? SnackBarAction(
+              label: 'Open folder',
+              onPressed: () => _openFolder(folder),
+            )
+          : null,
+    ),
+  );
+}
+
+Future<void> _openFolder(String folder) async {
+  final command = Platform.isWindows ? 'explorer.exe' : 'xdg-open';
+  await Process.start(command, [folder], mode: ProcessStartMode.detached);
+}
+
+/// The items that left their place.
+Future<List<String>> moveSelected(
   BuildContext context,
   PcState state,
   Selection selection,
@@ -35,7 +97,7 @@ Future<void> moveSelected(
         if (item.isFolder) item.path,
     },
   );
-  if (folder == null || !context.mounted) return;
+  if (folder == null || !context.mounted) return const [];
   final messenger = ScaffoldMessenger.of(context);
 
   Future<List<ChangeResult>> send(List<String> paths, Clash clash) =>
@@ -68,7 +130,7 @@ Future<void> moveSelected(
         if (forAll != null) {
           answer = forAll;
         } else {
-          if (!context.mounted) return;
+          if (!context.mounted) return _moved(results);
           final (chosen, all) = await askClash(
             context,
             name: name,
@@ -88,7 +150,7 @@ Future<void> moveSelected(
       (answers[answer] ??= []).add(result.path);
     }
     for (final MapEntry(key: clash, value: paths) in answers.entries) {
-      if (!context.mounted) return;
+      if (!context.mounted) return _moved(results);
       results.addAll(await send(paths, clash));
     }
   } catch (error) {
@@ -96,8 +158,11 @@ Future<void> moveSelected(
     problem = explain(error);
   }
   selection.clear();
-  if (!context.mounted) return;
-  if (problem != null && results.isEmpty) return _say(messenger, problem);
+  if (!context.mounted) return _moved(results);
+  if (problem != null && results.isEmpty) {
+    _say(messenger, problem);
+    return const [];
+  }
   await _report(
     context,
     messenger,
@@ -106,9 +171,16 @@ Future<void> moveSelected(
     skipped: skipped,
     problem: problem,
   );
+  return _moved(results);
 }
 
-Future<void> renameSelected(
+List<String> _moved(List<ChangeResult> results) => [
+  for (final result in results)
+    if (result.isDone && result.newPath != result.path) result.path,
+];
+
+/// The new path, or null when the item keeps its name.
+Future<String?> renameSelected(
   BuildContext context,
   PcState state,
   Selection selection,
@@ -118,7 +190,7 @@ Future<void> renameSelected(
   var name = item.name;
   String? error;
   while (true) {
-    if (!context.mounted) return;
+    if (!context.mounted) return null;
     final entered = await askName(
       context,
       title: 'Rename ${item.name}',
@@ -127,7 +199,9 @@ Future<void> renameSelected(
       isFile: !item.isFolder,
       error: error,
     );
-    if (entered == null || entered == item.name || !context.mounted) return;
+    if (entered == null || entered == item.name || !context.mounted) {
+      return null;
+    }
     name = entered;
     try {
       final result = await withProgress(
@@ -141,17 +215,19 @@ Future<void> renameSelected(
         error = result.error;
       } else {
         selection.clear();
-        return;
+        final parent = item.path.substring(0, item.path.lastIndexOf('/') + 1);
+        return result.newPath ?? '$parent$name';
       }
     } catch (problem) {
       selection.clear();
       _say(messenger, explain(problem));
-      return;
+      return null;
     }
   }
 }
 
-Future<void> trashSelected(
+/// The items that went to the trash.
+Future<List<String>> trashSelected(
   BuildContext context,
   PcState state,
   Selection selection,
@@ -165,7 +241,7 @@ Future<void> trashSelected(
         'restore it. It keeps using space until you delete it from the trash.',
     action: 'Move to trash',
   );
-  if (!confirmed || !context.mounted) return;
+  if (!confirmed || !context.mounted) return const [];
   final messenger = ScaffoldMessenger.of(context);
   try {
     final results = await withProgress(
@@ -183,11 +259,17 @@ Future<void> trashSelected(
       ),
     );
     selection.clear();
-    if (!context.mounted) return;
-    await _report(context, messenger, results, 'Moved to trash:');
+    if (context.mounted) {
+      await _report(context, messenger, results, 'Moved to trash:');
+    }
+    return [
+      for (final result in results)
+        if (result.isDone) result.path,
+    ];
   } catch (error) {
     selection.clear();
     _say(messenger, explain(error));
+    return const [];
   }
 }
 

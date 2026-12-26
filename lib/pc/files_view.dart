@@ -24,6 +24,9 @@ class _FilesViewState extends State<FilesView> {
   String? _error;
   int _request = 0;
 
+  /// Show large previews instead of the list.
+  bool _thumbnails = false;
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +106,11 @@ class _FilesViewState extends State<FilesView> {
               ),
             ],
             IconButton(
+              tooltip: _thumbnails ? 'Show as list' : 'Show thumbnails',
+              onPressed: () => setState(() => _thumbnails = !_thumbnails),
+              icon: Icon(_thumbnails ? Icons.view_list : Icons.grid_view),
+            ),
+            IconButton(
               tooltip: 'Refresh',
               onPressed: () => _open(_path),
               icon: const Icon(Icons.refresh),
@@ -127,13 +135,109 @@ class _FilesViewState extends State<FilesView> {
     }
     return ListenableBuilder(
       listenable: widget.selection,
-      builder: (context, _) => ListView.builder(
-        itemExtent: 56,
-        itemCount: entries.length,
-        itemBuilder: (context, index) => _row(entries[index]),
+      // Both build only what is on screen, so only those previews are loaded.
+      builder: (context, _) => _thumbnails
+          ? GridView.builder(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 170,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                childAspectRatio: 0.85,
+              ),
+              itemCount: entries.length,
+              itemBuilder: (context, index) => _tile(entries[index]),
+            )
+          : ListView.builder(
+              itemExtent: 56,
+              itemCount: entries.length,
+              itemBuilder: (context, index) => _row(entries[index]),
+            ),
+    );
+  }
+
+  /// One item among the thumbnails.
+  Widget _tile(RemoteEntry entry) {
+    final colors = Theme.of(context).colorScheme;
+    final selected = widget.selection.contains(entry);
+    return Material(
+      key: ValueKey(entry.path),
+      color: selected ? colors.secondaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: InkWell(
+              onTap: () => _tap(entry),
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _preview(entry)),
+                    const SizedBox(height: 4),
+                    Tooltip(
+                      message: entry.name,
+                      child: Text(
+                        entry.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_path.isNotEmpty)
+            Positioned(
+              top: 8,
+              left: 8,
+              // A background, so that it shows on any picture.
+              child: ColoredBox(
+                color: colors.surface.withValues(alpha: 0.7),
+                child: _checkbox(entry),
+              ),
+            ),
+        ],
       ),
     );
   }
+
+  Widget _preview(RemoteEntry entry) {
+    if (!entry.isPicture && !entry.isMovie) {
+      return Icon(
+        entry.isFolder ? Icons.folder : Icons.insert_drive_file_outlined,
+        size: 64,
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Thumbnail(state: widget.state, entry: entry),
+          if (entry.isMovie)
+            const Center(
+              child: Icon(
+                Icons.play_circle,
+                color: Colors.white,
+                size: 36,
+                shadows: [Shadow(blurRadius: 6)],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _checkbox(RemoteEntry entry) => Checkbox(
+    semanticLabel: 'Select ${entry.name}',
+    value: widget.selection.contains(entry),
+    onChanged: (_) => widget.selection.toggle(entry),
+  );
 
   Widget _row(RemoteEntry entry) => ListTile(
     selected: widget.selection.contains(entry),
@@ -141,12 +245,7 @@ class _FilesViewState extends State<FilesView> {
       mainAxisSize: MainAxisSize.min,
       children: [
         // The phone's storage as a whole is not offered as one selection.
-        if (_path.isNotEmpty)
-          Checkbox(
-            semanticLabel: 'Select ${entry.name}',
-            value: widget.selection.contains(entry),
-            onChanged: (_) => widget.selection.toggle(entry),
-          ),
+        if (_path.isNotEmpty) _checkbox(entry),
         const SizedBox(width: 8),
         SizedBox.square(
           dimension: 40,

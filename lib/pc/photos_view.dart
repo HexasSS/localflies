@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/models.dart';
+import 'actions.dart';
 import 'albums_view.dart';
 import 'browser.dart';
 import 'pc_state.dart';
@@ -480,15 +481,65 @@ class _Viewer extends StatefulWidget {
 }
 
 class _ViewerState extends State<_Viewer> {
+  late final _entries = [...widget.entries];
   late int _index = widget.start;
 
-  void _move(int step) => setState(
-    () => _index = (_index + step).clamp(0, widget.entries.length - 1),
-  );
+  void _move(int step) =>
+      setState(() => _index = (_index + step).clamp(0, _entries.length - 1));
+
+  /// The actions of the grids, for the one file that is open.
+  Selection get _open => Selection()..toggle(_entries[_index]);
+
+  Future<void> _moveToFolder() async =>
+      _remove(await moveSelected(context, widget.state, _open));
+
+  Future<void> _trash() async =>
+      _remove(await trashSelected(context, widget.state, _open));
+
+  /// Goes on to the next file when this one has left, and closes after the last.
+  void _remove(List<String> gone) {
+    if (!mounted || gone.isEmpty) return;
+    final index = _entries.indexWhere((entry) => gone.contains(entry.path));
+    if (index < 0) return;
+    if (_entries.length == 1) return Navigator.pop(context);
+    setState(() {
+      _entries.removeAt(index);
+      _index = index.clamp(0, _entries.length - 1);
+    });
+  }
+
+  Future<void> _rename() async {
+    final old = _entries[_index];
+    final path = await renameSelected(context, widget.state, _open);
+    if (!mounted || path == null) return;
+    final index = _entries.indexOf(old);
+    if (index >= 0) setState(() => _entries[index] = old.at(path));
+  }
+
+  List<Widget> _actions() {
+    // As in the grids, nothing is changed while a copy runs.
+    final busy = widget.state.copier != null;
+    Widget button(String tooltip, IconData icon, VoidCallback onPressed) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: busy ? null : onPressed,
+          icon: Icon(icon),
+        );
+    return [
+      button(
+        'Copy to this computer',
+        Icons.download,
+        () => copyToComputer(context, widget.state, _open),
+      ),
+      button('Move', Icons.drive_file_move_outlined, _moveToFolder),
+      button('Rename', Icons.edit_outlined, _rename),
+      button('Delete', Icons.delete_outline, _trash),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    final entry = widget.entries[_index];
+    final entry = _entries[_index];
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _move(-1),
@@ -502,6 +553,15 @@ class _ViewerState extends State<_Viewer> {
           appBar: AppBar(
             title: Text(entry.name),
             actions: [
+              // Without focus, so that Space stays with the video.
+              ExcludeFocus(
+                child: ListenableBuilder(
+                  listenable: widget.state,
+                  builder: (_, _) =>
+                      Row(mainAxisSize: MainAxisSize.min, children: _actions()),
+                ),
+              ),
+              const SizedBox(height: 24, child: VerticalDivider(width: 24)),
               IconButton(
                 tooltip: 'Previous',
                 onPressed: _index == 0 ? null : () => _move(-1),
@@ -509,13 +569,21 @@ class _ViewerState extends State<_Viewer> {
               ),
               IconButton(
                 tooltip: 'Next',
-                onPressed: _index == widget.entries.length - 1
+                onPressed: _index == _entries.length - 1
                     ? null
                     : () => _move(1),
                 icon: const Icon(Icons.chevron_right),
               ),
               const SizedBox(width: 8),
             ],
+          ),
+          // The bar of the page below is hidden by this one.
+          bottomNavigationBar: ListenableBuilder(
+            listenable: widget.state,
+            builder: (_, _) => switch (widget.state.copier) {
+              final copier? => CopyBar(copier: copier),
+              null => const SizedBox.shrink(),
+            },
           ),
           body: entry.isMovie
               ? VideoView(

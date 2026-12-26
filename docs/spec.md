@@ -11,6 +11,11 @@ organize them there, with no cable or cloud.
 | Storage | Which folders, files and file types fill the phone, as a list and a map | Cleaning suggestions, duplicate finder |
 | Devices | One phone, one PC, same network | Several devices, access away from home |
 
+In Files, a folder shows as a list or as thumbnails. Only the previews on screen
+are loaded. An open photo or video can be copied to the PC, moved, renamed and
+deleted, with the same questions as in the lists. After a move or delete the next
+one opens, and after the last one the viewer closes.
+
 ## Build order
 
 1. **Read-only browsing.** Pair, browse folders and photos, copy to the PC. Done
