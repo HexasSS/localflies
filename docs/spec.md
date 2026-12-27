@@ -238,7 +238,8 @@ The Backup page on Windows has two switches, both off at first.
 ## Choosing a folder or files on the PC
 
 On Windows the dialog runs on a thread of its own. Windows loads Explorer before
-it shows the dialog, and the app must keep responding meanwhile.
+it shows the dialog, and the app must keep responding meanwhile. Quitting the app
+cancels an open dialog first.
 
 ## Android limits
 

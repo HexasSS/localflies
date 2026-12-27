@@ -23,6 +23,7 @@ constexpr const wchar_t kEntry[] = L"localflies";
 
 constexpr UINT kIconMessage = WM_APP + 1;
 constexpr UINT_PTR kRetryTimer = 0x6c66;
+constexpr UINT_PTR kCloseTimer = 0x6c67;
 constexpr UINT kOpenCommand = 1;
 constexpr UINT kQuitCommand = 2;
 
@@ -203,6 +204,7 @@ std::optional<LRESULT> Background::Handle(UINT message, WPARAM wparam,
   if (message == WM_CLOSE) {
     if (!keep_in_tray_ || quitting_) {
       closing_ = true;
+      if (CancelDialog()) return 0;
       return std::nullopt;
     }
     ShowWindow(window_, SW_HIDE);
@@ -219,6 +221,11 @@ std::optional<LRESULT> Background::Handle(UINT message, WPARAM wparam,
   if (message == WM_TIMER && wparam == kRetryTimer) {
     KillTimer(window_, kRetryTimer);
     if (keep_in_tray_) AddIcon();
+    return 0;
+  }
+  if (message == WM_TIMER && wparam == kCloseTimer) {
+    KillTimer(window_, kCloseTimer);
+    PostMessageW(window_, WM_CLOSE, 0, 0);
     return 0;
   }
   if (message == kIconMessage) {
@@ -242,6 +249,19 @@ std::optional<LRESULT> Background::Handle(UINT message, WPARAM wparam,
     return 0;
   }
   return std::nullopt;
+}
+
+bool Background::CancelDialog() {
+  // The innermost one that takes input, or the window itself without any.
+  HWND dialog = GetWindow(window_, GW_ENABLEDPOPUP);
+  if (dialog == nullptr || dialog == window_ || !IsWindowVisible(dialog)) {
+    return false;
+  }
+  // One that insists on an answer does not hold up the end for ever.
+  if (++cancels_ > 50) return false;
+  PostMessageW(dialog, WM_CLOSE, 0, 0);
+  SetTimer(window_, kCloseTimer, 100, nullptr);
+  return true;
 }
 
 void Background::AddIcon() {

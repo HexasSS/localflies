@@ -38,6 +38,7 @@ try {
     $dialog -ne [IntPtr]::Zero -and $dialog -ne (Window) -and [Win]::IsWindowVisible($dialog)
   }
   [Win]::PostMessage((Window), [Win]::RegisterWindowMessage('localfiles-quit'), 0, 0) | Out-Null
+  Wait-For 'the dialog closes' { [Win]::GetWindow((Window), 6) -in [IntPtr]::Zero, (Window) }
   Wait-For 'quitting ends it' { $app.HasExited }
 } finally {
   Get-Process localflies -ErrorAction SilentlyContinue | Stop-Process -Force
