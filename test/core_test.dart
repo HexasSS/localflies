@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -829,6 +830,54 @@ void main() {
       expect(read, lessThan(150 << 20));
       counted.close();
       await proxy.stop();
+    });
+
+    group('in the background', () {
+      Future<BackgroundVideoRelay> startBackground(
+        PairedPhone phone, {
+        Future<PairedPhone?> Function()? relocate,
+      }) => BackgroundVideoRelay.start(
+        phone,
+        path,
+        relocate: relocate ?? () async => null,
+      );
+
+      test('gives the file, and nothing after it closed', () async {
+        final background = await startBackground(client.phone);
+        final (_, body) = await ask(url: background.url);
+        expect(body, content);
+        await background.close();
+        await expectLater(
+          ask(url: background.url),
+          throwsA(isA<SocketException>()),
+        );
+      });
+
+      test('says why it cannot start', () async {
+        await expectLater(
+          startBackground(client.phone.at('127.0.0.1', 1)),
+          throwsA(isA<TimeoutException>()),
+        );
+        // An error in the code itself must not leave the viewer waiting.
+        await expectLater(
+          startBackground(client.phone.at('127.0.0.1', 70000)),
+          throwsA(isA<FriendlyException>()),
+        );
+        server.removePc(server.paired.single);
+        await expectLater(startBackground(client.phone), refusedWith(401));
+      });
+
+      test('follows the phone to a new address', () async {
+        final proxy = await FlakyProxy.start(server.port, 0, 0);
+        final background = await startBackground(
+          client.phone.at('127.0.0.1', proxy.port),
+          relocate: () async => client.phone,
+        );
+        await proxy.stop();
+        final (_, body) = await ask(url: background.url);
+        expect(body, content);
+        await background.close();
+      });
     });
   });
 

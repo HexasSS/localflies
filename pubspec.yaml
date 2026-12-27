@@ -40,6 +40,8 @@ dependencies:
   basic_utils: ^5.8.2
   path_provider: ^2.1.7
   file_selector: ^1.1.0
+  ffi: ^2.2.0
+  win32: ^5.15.0
   collection: ^1.19.1
   super_drag_and_drop: ^0.9.1
   super_clipboard: ^0.9.1

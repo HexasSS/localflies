@@ -232,6 +232,14 @@ The Backup page on Windows has two switches, both off at first.
    inside the PC app. The relay listens on this computer only, answers only at an
    address holding a random secret, serves only the open video, and stops when
    the video is closed. It asks the phone as every other request does.
+3. The relay runs in an isolate of its own, so that a large video does not keep
+   the window from responding.
+
+## Choosing a folder or files on the PC
+
+On Windows the dialog runs on a thread of its own. Windows loads Explorer before
+it shows the dialog, and the app must keep responding meanwhile. Quitting the app
+cancels an open dialog first.
 
 ## Android limits
 

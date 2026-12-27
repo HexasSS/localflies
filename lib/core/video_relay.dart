@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'connection_retry.dart';
@@ -12,6 +13,123 @@ typedef OpenPhoneFile = Future<HttpClientResponse> Function(
   int offset,
   String? etag,
 );
+
+/// A [VideoRelay] in an isolate of its own. A video is far more data than
+/// anything else the app shows, and on Windows the isolate of the window also
+/// has to answer Windows: when it is busy moving a video, the window stops
+/// responding.
+class BackgroundVideoRelay {
+  BackgroundVideoRelay._(this.url, this._commands, this._ended);
+
+  /// [relocate] looks for the phone again after a lost connection, and gives
+  /// its address now, or null when it was not found.
+  static Future<BackgroundVideoRelay> start(
+    PairedPhone phone,
+    String path, {
+    required Future<PairedPhone?> Function() relocate,
+  }) async {
+    final messages = ReceivePort();
+    final started = Completer<(Uri, SendPort)>();
+    final ended = Completer<void>();
+    messages.listen((message) async {
+      switch (message) {
+        case (final Uri url, final SendPort commands):
+          started.complete((url, commands));
+        case final SendPort answer:
+          PairedPhone? found;
+          try {
+            found = await relocate();
+          } catch (_) {
+            // Not found, then.
+          }
+          answer.send(found);
+        default:
+          // Why it could not start, or null at the end of the isolate.
+          if (!started.isCompleted) {
+            started.completeError(
+              message is Exception
+                  ? message
+                  : const FriendlyException('The video could not be opened.'),
+            );
+          }
+          if (message == null) {
+            messages.close();
+            ended.complete();
+          }
+      }
+    });
+    try {
+      await Isolate.spawn(
+        _relayInIsolate,
+        (messages.sendPort, phone, path),
+        onExit: messages.sendPort,
+        // A stray error of one connection must not end the video.
+        errorsAreFatal: false,
+      );
+    } catch (_) {
+      messages.close();
+      rethrow;
+    }
+    final (url, commands) = await started.future;
+    return BackgroundVideoRelay._(url, commands, ended.future);
+  }
+
+  /// The address to give the player.
+  final Uri url;
+  final SendPort _commands;
+  final Future<void> _ended;
+
+  Future<void> close() {
+    _commands.send(null);
+    return _ended;
+  }
+}
+
+Future<void> _relayInIsolate((SendPort, PairedPhone, String) job) async {
+  final (messages, phone, path) = job;
+  var client = PcClient(phone);
+
+  Future<HttpClientResponse> open(int offset, String? etag) async {
+    final used = client;
+    try {
+      return await used.openFile(path, offset: offset, etag: etag);
+    } on Exception catch (error) {
+      if (!isConnectionError(error)) rethrow;
+      // Another request of the player may have found the phone already.
+      if (identical(used, client)) {
+        final answer = ReceivePort();
+        messages.send(answer.sendPort);
+        final found = await answer.first as PairedPhone?;
+        if (found == null) rethrow;
+        if (identical(used, client) &&
+            (found.host != used.phone.host || found.port != used.phone.port)) {
+          client = PcClient(found);
+          used.close();
+        }
+      }
+      return client.openFile(path, offset: offset, etag: etag);
+    }
+  }
+
+  final VideoRelay relay;
+  try {
+    relay = await VideoRelay.start(open);
+  } catch (error) {
+    client.close();
+    // Not every error can be sent to another isolate.
+    messages.send(switch (error) {
+      FriendlyException() => error,
+      _ when isConnectionError(error) => TimeoutException('No answer'),
+      _ => const FriendlyException('The video could not be opened.'),
+    });
+    return;
+  }
+  final commands = ReceivePort();
+  messages.send((relay.url, commands.sendPort));
+  await commands.first;
+  await relay.close();
+  client.close();
+}
 
 /// Lets a video player on this computer read one file on the phone. A player
 /// cannot check the phone's certificate or be trusted with the key, so it talks

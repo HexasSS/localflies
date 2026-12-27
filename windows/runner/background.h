@@ -43,6 +43,9 @@ class Background {
  private:
   static bool WriteEntry(bool start_with_windows, bool keep_in_tray,
                          bool turned_on);
+  // Folder and file dialogs run on another thread, and the app cannot end while
+  // one is open. True while one is still closing, and then WM_CLOSE comes again.
+  bool CancelDialog();
   void AddIcon();
   void RemoveIcon();
   void Show();
@@ -56,6 +59,7 @@ class Background {
   bool hidden_ = false;
   bool quitting_ = false;
   bool closing_ = false;
+  int cancels_ = 0;
   UINT taskbar_created_ = 0;
 };
 
