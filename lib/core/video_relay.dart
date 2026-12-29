@@ -146,9 +146,12 @@ class VideoRelay {
     final first = await open(0, null);
     final size = first.contentLength;
     final etag = first.headers.value(HttpHeaders.etagHeader);
-    await _discard(first);
     if (size < 0 || etag == null) {
+      await _discard(first);
       throw const FriendlyException('The phone could not send this video.');
+    }
+    if (!isVideoData(await _beginning(first))) {
+      throw const FriendlyException('This file is not a video.');
     }
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final relay = VideoRelay._(server, open, size, etag);
@@ -182,6 +185,38 @@ class VideoRelay {
     }
     _players.clear();
     await _server.close(force: true);
+  }
+
+  /// Whether a file begins like a video. The name says nothing: a playlist
+  /// can be called `clip.mp4`, and the player would then contact the addresses
+  /// in it.
+  static bool isVideoData(List<int> start) {
+    bool has(int at, List<int> bytes) =>
+        start.length >= at + bytes.length &&
+        [for (var i = 0; i < bytes.length; i++) start[at + i] == bytes[i]]
+            .every((same) => same);
+    bool says(int at, String text) => has(at, text.codeUnits);
+    return const ['ftyp', 'moov', 'mdat', 'free', 'skip', 'wide', 'pnot']
+            .any((type) => says(4, type)) || // MP4, MOV and 3GP
+        has(0, const [0x1a, 0x45, 0xdf, 0xa3]) || // MKV and WebM
+        says(0, 'RIFF') && says(8, 'AVI ') ||
+        has(0, const [0x00, 0x00, 0x01, 0xba]) || // MPEG
+        has(0, const [0x00, 0x00, 0x01, 0xb3]) ||
+        has(0, const [0x47]) && has(188, const [0x47]) || // MPEG-TS
+        has(4, const [0x47]) && has(196, const [0x47]) || // M2TS
+        has(0, const [0x30, 0x26, 0xb2, 0x75]) || // WMV
+        says(0, 'FLV') ||
+        says(0, 'OggS');
+  }
+
+  /// The first bytes of a file. The rest is not fetched.
+  static Future<List<int>> _beginning(HttpClientResponse response) async {
+    final start = <int>[];
+    await for (final chunk in response.timeout(bodyTimeout)) {
+      start.addAll(chunk);
+      if (start.length >= 256) break;
+    }
+    return start;
   }
 
   static Future<void> _discard(HttpClientResponse response) =>

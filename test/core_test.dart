@@ -178,6 +178,30 @@ void main() {
       expect(code('real'), isNot(code('impostor')));
     });
 
+    test('a PC that abandons its attempt gets no second one', () async {
+      server.openPairing();
+      final http = HttpClient()..badCertificateCallback = (_, _, _) => true;
+      Future<int> start() async {
+        final request = await http.postUrl(
+          Uri.parse('https://127.0.0.1:${server.port}/v1/pair/start'),
+        );
+        request.write(
+          jsonEncode({'commitment': pairingCommitment('x'), 'name': 'PC'}),
+        );
+        final response = await request.close();
+        await response.drain<void>();
+        return response.statusCode;
+      }
+
+      expect(await start(), 200);
+      await Future<void>.delayed(
+        PhoneServer.revealWindow + const Duration(seconds: 1),
+      );
+      expect(server.isPairingOpen, isFalse);
+      expect(await start(), 403);
+      http.close(force: true);
+    });
+
     test('a PC that changes its nonce after committing is refused', () async {
       server.openPairing();
       final http = HttpClient()..badCertificateCallback = (_, _, _) => true;
@@ -715,7 +739,11 @@ void main() {
   });
 
   group('video relay', () {
-    final content = Uint8List.fromList(List.generate(300000, (i) => i % 251));
+    final header = [0, 0, 0, 8, ...'ftyp'.codeUnits];
+    final content = Uint8List.fromList([
+      ...header,
+      for (var i = 8; i < 300000; i++) i % 251,
+    ]);
     const path = 'Internal storage/clip.mp4';
     late PcClient client;
     late VideoRelay relay;
@@ -783,6 +811,19 @@ void main() {
       }
     });
 
+    test('refuses a playlist that is named like a video', () async {
+      for (final text in [
+        '#EXTM3U\nhttp://example.com/a\n',
+        '\ufeff#EXTM3U\nhttp://example.com/a\n',
+        '[playlist]\nFile1=http://example.com/a\n',
+        '# mpv EDL v0\nhttp://example.com/a\n',
+        '',
+      ]) {
+        await File(p.join(shared.path, 'clip.mp4')).writeAsString(text);
+        await expectLater(startRelay(), throwsA(isA<FriendlyException>()));
+      }
+    });
+
     test('stops when the phone removes the computer', () async {
       server.removePc(server.paired.single);
       await expectLater(ask(), throwsA(isA<HttpException>()));
@@ -812,6 +853,7 @@ void main() {
     test('stops asking the phone when the player leaves', () async {
       final big = await File(p.join(shared.path, 'clip.mp4'))
           .open(mode: FileMode.write);
+      await big.writeFrom(header);
       await big.truncate(200 << 20);
       await big.close();
       final proxy = await FlakyProxy.start(server.port, 0, 0);
