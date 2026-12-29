@@ -700,7 +700,10 @@ class PhoneServer {
       randomToken(),
     );
     request._revealTimer = Timer(revealWindow, () {
-      if (identical(pairingRequest, request)) pairingRequest = null;
+      // Each window gives one try. Someone who may abandon an attempt and start
+      // another learns a new code each time, before it shows on the phone, and
+      // could wait for one that matches a code on a computer.
+      if (identical(pairingRequest, request)) closePairing();
     });
     pairingRequest = request;
     return {'session': request.id, 'nonce': request._phoneNonce};
@@ -880,14 +883,22 @@ class PhoneServer {
     }
   }
 
+  /// How long a request body, which is never a file, may take in all.
+  static const _bodyLimit = Duration(seconds: 30);
+
   Future<Map<String, dynamic>> _readBody(
     HttpRequest request, [
     int limit = 4096,
   ]) async {
+    final took = Stopwatch()..start();
     final bytes = BytesBuilder(copy: false);
     await for (final chunk in request.timeout(const Duration(seconds: 10))) {
       bytes.add(chunk);
-      if (bytes.length > limit) throw const FormatException();
+      // Without the time, a stranger could hold a connection with a byte now
+      // and then.
+      if (bytes.length > limit || took.elapsed > _bodyLimit) {
+        throw const FormatException();
+      }
     }
     final body = jsonDecode(utf8.decode(bytes.takeBytes()));
     if (body is! Map<String, dynamic>) throw const FormatException();

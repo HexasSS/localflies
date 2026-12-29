@@ -50,7 +50,7 @@ address. Answers to that question are not trusted.
 ## Pairing and safety
 
 1. The phone accepts one pairing request, and only for two minutes after someone
-   taps "Pair a computer".
+   taps "Pair a computer". A request that is abandoned ends the two minutes.
 2. Both screens show a six-digit code computed from the phone's certificate and
    random numbers from both sides. The PC commits to its number before it sees the
    phone's, so an impostor cannot search for a matching code. Both sides confirm.
@@ -232,6 +232,8 @@ The Backup page on Windows has two switches, both off at first.
    inside the PC app. The relay listens on this computer only, answers only at an
    address holding a random secret, serves only the open video, and stops when
    the video is closed. It asks the phone as every other request does.
+   It refuses files that do not begin like a video, because the player would
+   contact the addresses in a playlist, whatever its name is.
 3. The relay runs in an isolate of its own, so that a large video does not keep
    the window from responding.
 
